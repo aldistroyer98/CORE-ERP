@@ -1,0 +1,263 @@
+﻿# Brief funcional — CORE ERP
+
+## 1. Visión
+
+Construir una plataforma web moderna para centralizar la gestión de productos,
+inventario, almacenes, solicitudes comerciales, reservas, preparación y despacho
+de una empresa distribuidora de equipos médicos, reactivos, repuestos y consumibles.
+
+La plataforma reemplazará progresivamente procesos fragmentados entre formularios,
+sistemas de escritorio, flujos de aprobación y registros manuales.
+
+## 2. Problema principal
+
+Actualmente una solicitud puede recorrer diferentes herramientas y áreas:
+
+1. El asesor comercial registra una solicitud.
+2. Un operador comercial revisa y transcribe información.
+3. Otra área valida disponibilidad y documentos.
+4. Almacén recibe la orden para ubicar, preparar y despachar.
+5. Los estados y evidencias quedan distribuidos en diferentes sistemas.
+
+Esto provoca:
+
+- Duplicación de información
+- Errores de transcripción
+- Estados inconsistentes
+- Escasa trazabilidad
+- Dificultad para encontrar responsables
+- Dependencia de procesos manuales
+- Demora para conocer la situación real de un pedido
+
+## 3. Objetivo del MVP
+
+Permitir que un pedido recorra un único flujo:
+
+Solicitud comercial
+→ validación
+→ reserva
+→ liberación a almacén
+→ picking
+→ embalaje
+→ despacho
+→ cierre
+
+Todos los usuarios consultarán el mismo pedido, sus productos, documentos,
+responsables, fechas y estados.
+
+## 4. Usuarios iniciales
+
+### Administrador
+
+- Gestiona usuarios
+- Gestiona roles y permisos
+- Configura almacenes
+- Consulta auditoría
+
+### Asesor comercial
+
+- Consulta disponibilidad
+- Crea solicitudes
+- Selecciona cliente y dirección
+- Consulta el estado de sus solicitudes
+- Corrige solicitudes observadas
+- No modifica inventario
+
+### Operador comercial
+
+- Recibe solicitudes
+- Valida datos
+- Observa o aprueba solicitudes
+- Coordina documentación
+- No realiza movimientos físicos
+
+### Operador de almacén
+
+- Consulta pedidos liberados
+- Realiza reservas
+- Ejecuta picking
+- Selecciona lotes o series
+- Registra embalaje
+- Confirma despacho
+
+### Jefe de almacén
+
+- Aprueba ajustes
+- Libera reservas
+- Autoriza excepciones
+- Consulta todos los almacenes
+- Supervisa inventarios físicos
+
+### Calidad
+
+- Libera lotes
+- Coloca productos en cuarentena
+- Bloquea productos observados
+- Gestiona vencimientos y no conformidades
+
+### Auditor
+
+- Consulta documentos y movimientos
+- Consulta historial
+- No modifica información
+
+## 5. Alcance funcional inicial
+
+### Seguridad
+
+- Inicio y cierre de sesión
+- Usuarios
+- Roles
+- Permisos por acción
+- Restricciones por almacén
+- Historial de accesos
+
+### Productos
+
+- Código interno
+- Código de fabricante
+- Nombre
+- Descripción
+- Categoría
+- Marca
+- Unidad de medida
+- Control por lote
+- Control por vencimiento
+- Control por número de serie
+- Temperatura de almacenamiento
+- Estado activo o inactivo
+
+### Clientes
+
+- Razón social
+- Identificación tributaria
+- Contactos
+- Teléfonos
+- Correos
+- Varias direcciones de entrega
+- Sedes
+- Referencias de ubicación
+
+### Almacenes
+
+- Almacén principal
+- Almacén de reactivos
+- Almacén de equipos
+- Almacén de repuestos
+- Cadena de frío
+- Cuarentena
+- Observados
+- No conformes
+- Vencidos
+- Devoluciones
+- En tránsito
+
+### Inventario
+
+- Ingresos
+- Transferencias
+- Salidas
+- Ajustes autorizados
+- Lotes
+- Vencimientos
+- Series
+- Reservas
+- Bloqueos
+- Kardex
+- Trazabilidad
+
+### Solicitudes
+
+- Creación
+- Validación
+- Observación
+- Corrección
+- Aprobación
+- Reserva
+- Cancelación
+- Asignación de responsables
+
+### Preparación y despacho
+
+- Lista de picking
+- Selección de lotes FEFO
+- Verificación de productos
+- Embalaje
+- Número de bultos
+- Transportista
+- Vehículo
+- Guía o documento adjunto
+- Confirmación de despacho
+- Evidencia de entrega
+
+## 6. Fuera del MVP
+
+- Contabilidad
+- Finanzas
+- Cuentas por cobrar
+- Cuentas por pagar
+- Facturación electrónica
+- Integración directa con SUNAT
+- Nómina
+- Recursos humanos
+- Fabricación
+- Comisiones
+- Servicio técnico completo
+
+## 7. Reglas fundamentales de inventario
+
+Stock disponible = stock físico - stock reservado - stock bloqueado
+
+Una solicitud en borrador no modifica inventario.
+
+Una solicitud aprobada no disminuye stock físico.
+
+Una reserva disminuye el stock disponible, pero no el stock físico.
+
+El picking no disminuye el stock físico.
+
+El despacho confirmado disminuye el stock físico y libera la reserva.
+
+Una cancelación anterior al despacho libera la reserva.
+
+Una devolución ingresa inicialmente a devoluciones o cuarentena.
+
+Los movimientos confirmados no deben editarse ni eliminarse.
+
+Toda corrección debe realizarse mediante un movimiento inverso.
+
+Los artículos serializados no pueden tener una misma serie en dos ubicaciones.
+
+Los lotes vencidos, bloqueados u observados no pueden reservarse.
+
+## 8. Estados iniciales de solicitudes
+
+- BORRADOR
+- ENVIADO
+- EN_VALIDACION
+- OBSERVADO
+- APROBADO
+- PENDIENTE_DE_STOCK
+- RESERVADO
+- PENDIENTE_DE_DOCUMENTOS
+- LIBERADO_A_ALMACEN
+- EN_PICKING
+- PREPARADO
+- EMBALADO
+- DESPACHADO
+- ENTREGADO
+- CERRADO
+- CANCELADO
+
+## 9. Indicadores iniciales
+
+- Stock disponible por almacén
+- Stock reservado
+- Stock bloqueado
+- Productos próximos a vencer
+- Solicitudes pendientes
+- Solicitudes observadas
+- Pedidos en picking
+- Pedidos listos para despacho
+- Despachos realizados
+- Tiempo promedio por etapa
