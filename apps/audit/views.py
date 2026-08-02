@@ -6,8 +6,18 @@ from django.views.generic import DetailView, ListView
 
 from apps.common.mixins import BusinessPermissionRequiredMixin
 
-from .forms import AuditFilterForm, InventoryAuditFilterForm, MasterDataAuditFilterForm
-from .models import InventoryAuditEvent, MasterDataAuditEvent, SecurityAuditEvent
+from .forms import (
+    AuditFilterForm,
+    InventoryAuditFilterForm,
+    MasterDataAuditFilterForm,
+    TraceabilityAuditFilterForm,
+)
+from .models import (
+    InventoryAuditEvent,
+    MasterDataAuditEvent,
+    SecurityAuditEvent,
+    TraceabilityAuditEvent,
+)
 
 
 class SecurityAuditListView(BusinessPermissionRequiredMixin, ListView):
@@ -132,6 +142,69 @@ class InventoryAuditListView(BusinessPermissionRequiredMixin, ListView):
                 queryset = queryset.filter(movement_id=int(movement))
             else:
                 queryset = queryset.none()
+        if filters["date_from"]:
+            queryset = queryset.filter(
+                created_at__gte=timezone.make_aware(
+                    datetime.combine(filters["date_from"], time.min)
+                )
+            )
+        if filters["date_to"]:
+            queryset = queryset.filter(
+                created_at__lte=timezone.make_aware(datetime.combine(filters["date_to"], time.max))
+            )
+        return queryset
+
+    def get_context_data(self, **kwargs) -> dict:
+        context = super().get_context_data(**kwargs)
+        pagination_params = self.request.GET.copy()
+        pagination_params.pop("page", None)
+        context["filter_form"] = self.filter_form
+        context["pagination_query"] = pagination_params.urlencode()
+        return context
+
+
+class TraceabilityAuditListView(BusinessPermissionRequiredMixin, ListView):
+    permission_required = "traceability.view_traceability_audit"
+    model = TraceabilityAuditEvent
+    template_name = "audit/traceability_event_list.html"
+    context_object_name = "events"
+    paginate_by = 25
+
+    def get_queryset(self):
+        queryset = TraceabilityAuditEvent.objects.select_related(
+            "actor",
+            "batch__product",
+            "serial_number__product",
+            "inspection",
+        )
+        self.filter_form = TraceabilityAuditFilterForm(self.request.GET)
+        if not self.filter_form.is_valid():
+            return queryset.none()
+        filters = self.filter_form.cleaned_data
+        if filters["event_type"]:
+            queryset = queryset.filter(event_type=filters["event_type"])
+        if filters["actor"]:
+            queryset = queryset.filter(
+                Q(actor__username__icontains=filters["actor"])
+                | Q(actor__first_name__icontains=filters["actor"])
+                | Q(actor__last_name__icontains=filters["actor"])
+            )
+        if filters["product"]:
+            queryset = queryset.filter(
+                Q(batch__product__code__icontains=filters["product"])
+                | Q(serial_number__product__code__icontains=filters["product"])
+            )
+        if filters["batch"]:
+            queryset = queryset.filter(batch__code__icontains=filters["batch"])
+        if filters["serial_number"]:
+            queryset = queryset.filter(
+                serial_number__serial_number__icontains=filters["serial_number"]
+            )
+        if filters["inspection"]:
+            number = filters["inspection"].upper().removeprefix("QI-").lstrip("0") or "0"
+            queryset = (
+                queryset.filter(inspection_id=int(number)) if number.isdigit() else queryset.none()
+            )
         if filters["date_from"]:
             queryset = queryset.filter(
                 created_at__gte=timezone.make_aware(

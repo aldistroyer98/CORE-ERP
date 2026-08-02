@@ -69,6 +69,9 @@ jobs:
       - name: Verificar integridad inicial de inventario
         run: python manage.py verify_inventory_integrity
 
+      - name: Escanear lotes vencidos sin modificar datos
+        run: python manage.py process_expired_batches
+
       - name: Ejecutar Ruff
         run: ruff check .
 

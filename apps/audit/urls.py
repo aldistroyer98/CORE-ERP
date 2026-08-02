@@ -5,6 +5,7 @@ from .views import (
     MasterDataAuditListView,
     SecurityAuditDetailView,
     SecurityAuditListView,
+    TraceabilityAuditListView,
 )
 
 app_name = "audit"
@@ -14,4 +15,9 @@ urlpatterns = [
     path("security/audit/<int:pk>/", SecurityAuditDetailView.as_view(), name="detail"),
     path("audit/master-data/", MasterDataAuditListView.as_view(), name="master-data-list"),
     path("audit/inventory/", InventoryAuditListView.as_view(), name="inventory-list"),
+    path(
+        "audit/traceability/",
+        TraceabilityAuditListView.as_view(),
+        name="traceability-list",
+    ),
 ]

@@ -10,6 +10,7 @@ from django.views.generic import DetailView, ListView, TemplateView
 
 from apps.catalog.models import Product
 from apps.common.mixins import BusinessPermissionRequiredMixin
+from apps.traceability.models import Batch, QualityStatus, SerialNumber
 from apps.warehouses.models import Warehouse, WarehouseLocation
 
 from .forms import ReverseMovementForm, StockMovementForm, StockMovementLineFormSetFactory
@@ -46,26 +47,40 @@ class StockListView(BusinessPermissionRequiredMixin, ListView):
 
     def get_queryset(self):
         queryset = StockBalance.objects.with_available().select_related(
-            "product", "warehouse", "location"
+            "product", "warehouse", "location", "batch", "serial_number"
         )
         search = self.request.GET.get("q", "").strip()
         if search:
             queryset = queryset.filter(
-                Q(product__code__icontains=search) | Q(product__name__icontains=search)
+                Q(product__code__icontains=search)
+                | Q(product__name__icontains=search)
+                | Q(batch__code__icontains=search)
+                | Q(serial_number__serial_number__icontains=search)
             )
         for parameter, field in (
             ("warehouse", "warehouse_id"),
             ("location", "location_id"),
+            ("batch", "batch_id"),
+            ("serial", "serial_number_id"),
         ):
             value = self.request.GET.get(parameter, "")
             if value.isdigit():
                 queryset = queryset.filter(**{field: value})
+        quality_status = self.request.GET.get("quality_status", "")
+        if quality_status in QualityStatus.values:
+            queryset = queryset.filter(quality_status=quality_status)
         if self.request.GET.get("positive") == "true":
             queryset = queryset.with_stock()
         ordering = self.request.GET.get("order", "product")
         ordering_map = {
             "product": ("product__code", "warehouse__code", "location__code"),
             "warehouse": ("warehouse__code", "location__code", "product__code"),
+            "expiry": (
+                "batch__expiry_date",
+                "batch__code",
+                "product__code",
+                "warehouse__code",
+            ),
             "quantity": ("-physical_quantity", "product__code"),
         }
         return queryset.order_by(*ordering_map.get(ordering, ordering_map["product"]))
@@ -80,6 +95,11 @@ class StockListView(BusinessPermissionRequiredMixin, ListView):
                 "locations": WarehouseLocation.objects.filter(is_active=True).order_by(
                     "warehouse__code", "code"
                 ),
+                "batches": Batch.objects.active().select_related("product").fefo_ordered(),
+                "serials": SerialNumber.objects.active()
+                .select_related("product")
+                .order_by("product__code", "serial_number"),
+                "quality_statuses": QualityStatus.choices,
                 "filters": self.request.GET,
                 "pagination_query": params.urlencode(),
             }
@@ -209,12 +229,16 @@ class MovementDetailView(BusinessPermissionRequiredMixin, DetailView):
             "reversal",
         ).prefetch_related(
             "lines__product",
+            "lines__batch",
+            "lines__serial_number",
             "lines__source_warehouse",
             "lines__source_location",
             "lines__destination_warehouse",
             "lines__destination_location",
             "ledger_entries__warehouse",
             "ledger_entries__location",
+            "ledger_entries__batch",
+            "ledger_entries__serial_number",
             "audit_events__actor",
         )
 
@@ -270,16 +294,27 @@ class LedgerListView(BusinessPermissionRequiredMixin, ListView):
 
     def get_queryset(self):
         queryset = StockLedgerEntry.objects.select_related(
-            "movement", "product", "warehouse", "location", "actor"
+            "movement",
+            "product",
+            "warehouse",
+            "location",
+            "batch",
+            "serial_number",
+            "actor",
         )
         for parameter, field in (
             ("product", "product_id"),
             ("warehouse", "warehouse_id"),
             ("location", "location_id"),
+            ("batch", "batch_id"),
+            ("serial", "serial_number_id"),
         ):
             value = self.request.GET.get(parameter, "")
             if value.isdigit():
                 queryset = queryset.filter(**{field: value})
+        quality_status = self.request.GET.get("quality_status", "")
+        if quality_status in QualityStatus.values:
+            queryset = queryset.filter(quality_status=quality_status)
         date_from = parse_date(self.request.GET.get("date_from", ""))
         date_to = parse_date(self.request.GET.get("date_to", ""))
         if date_from:
@@ -299,6 +334,13 @@ class LedgerListView(BusinessPermissionRequiredMixin, ListView):
                 "locations": WarehouseLocation.objects.filter(is_active=True).order_by(
                     "warehouse__code", "code"
                 ),
+                "batches": Batch.objects.select_related("product").order_by(
+                    "product__code", "code"
+                ),
+                "serials": SerialNumber.objects.select_related("product").order_by(
+                    "product__code", "serial_number"
+                ),
+                "quality_statuses": QualityStatus.choices,
                 "filters": self.request.GET,
                 "pagination_query": params.urlencode(),
             }

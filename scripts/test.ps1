@@ -6,6 +6,9 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 docker compose exec web python manage.py makemigrations --check --dry-run
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+docker compose exec web python manage.py migrate --noinput
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 docker compose exec web python manage.py sync_roles
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -13,6 +16,9 @@ docker compose exec web python manage.py seed_reference_data
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 docker compose exec web python manage.py verify_inventory_integrity
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+docker compose exec web python manage.py process_expired_batches
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 docker compose exec web ruff check .

@@ -16,6 +16,7 @@ PRODUCT_AUDIT_FIELDS = (
     "stock_uom",
     "tracking_mode",
     "requires_expiry_control",
+    "requires_quality_inspection",
     "requires_cold_chain",
     "minimum_storage_temperature_c",
     "maximum_storage_temperature_c",

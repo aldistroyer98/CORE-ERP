@@ -5,9 +5,9 @@ reservas, preparación y despacho para una empresa distribuidora de equipos
 médicos, reactivos, repuestos y consumibles.
 
 CORE ERP dispone de una base técnica con Django 5.2 y PostgreSQL 16,
-autenticación, roles, datos maestros y un motor básico de inventario con
-movimientos, saldos y kardex. Todavía no implementa lotes, series, solicitudes,
-reservas, picking, despacho ni procesos financieros.
+autenticación, roles, datos maestros y un motor transaccional de inventario con
+movimientos, lotes, series, calidad, vencimientos, saldos, FEFO y kardex. Todavía
+no implementa solicitudes, reservas, picking, despacho ni procesos financieros.
 
 ## Alcance funcional
 
@@ -227,6 +227,7 @@ apps/
   customers/           Clientes, contactos y direcciones
   warehouses/          Almacenes y ubicaciones
   inventory/           Movimientos, saldos y kardex
+  traceability/        Lotes, series, inspecciones, vencimientos y FEFO
 config/
   settings/            Configuración base y por ambiente
 requirements/          Dependencias de ejecución y desarrollo
@@ -287,7 +288,6 @@ cambios sin commit para revisión humana.
 
 ## Funcionalidades fuera de esta versión
 
-- Lotes, números de serie y estados de calidad
 - Reservas y restricciones de acceso por almacén
 - Solicitudes, reservas, picking y despacho
 - Contabilidad, finanzas y facturación electrónica
@@ -452,9 +452,9 @@ disponible = físico - reservado - bloqueado
 
 `StockBalance` es la proyección actual y rápida por producto, almacén y ubicación.
 `StockLedgerEntry` es el libro histórico y la fuente verificable de verdad. En
-esta ejecución reservado y bloqueado permanecen en cero y son campos internos no
-editables. Las reservas llegarán en la Ejecución 07 y los bloqueos de calidad en
-la Ejecución 05.
+reservado permanece en cero y todos los campos son internos no editables. CORE5
+incorpora bloqueos derivados del estado de calidad; las reservas llegarán en la
+Ejecución 07.
 
 ### Operación
 
@@ -469,9 +469,9 @@ Los ajustes requieren motivo y permiso de Jefe de almacén o Administrador. Para
 corregir un publicado, registra el motivo en su detalle y crea una reversión. La
 reversión puede rechazarse si sus deltas dejarían stock negativo.
 
-Solo productos activos con `tracking_mode=NONE` pueden publicarse. Los productos
-`BATCH` y `SERIAL` permanecen bloqueados hasta que la Ejecución 05 proporcione su
-trazabilidad; no se cambia automáticamente su configuración.
+Los productos activos `NONE`, `BATCH` y `SERIAL` pueden publicarse cuando sus
+líneas cumplen las reglas de trazabilidad de CORE5. La configuración nunca cambia
+automáticamente según el tipo de producto.
 
 ### Permisos
 
@@ -508,3 +508,92 @@ Si una publicación informa stock insuficiente, consulta existencias y kardex; n
 modifiques `StockBalance`. Si el comando de integridad detecta diferencias,
 detén la operación y revisa movimientos y ledger. Esta fase no incluye costos,
 valoración, compras, facturación ni contabilidad.
+
+## Trazabilidad y calidad — Ejecución 05
+
+CORE5 incorpora `apps.traceability` y amplía el motor de inventario existente;
+no crea un segundo motor. Un `Product` define qué se controla, un `Batch` o
+`SerialNumber` identifica la unidad trazable, `Warehouse` y `WarehouseLocation`
+indican su posición física, y `QualityStatus` expresa su condición. La ubicación
+física nunca sustituye a calidad y un lote puede repartirse entre varios estados.
+
+Los estados son `PENDING_INSPECTION`, `QUARANTINE`, `RELEASED`, `OBSERVED`,
+`BLOCKED`, `REJECTED` y `EXPIRED`. Solo `RELEASED` puede tener cantidad
+asignable. `available_quantity` conserva la fórmula físico menos reservado menos
+bloqueado; `allocatable_quantity` además exige producto e identidad activos y,
+para lotes, que no estén vencidos. Las reservas comerciales todavía no existen y
+`reserved_quantity` permanece en cero.
+
+### Operación por lote o serie
+
+1. Configura el producto con trazabilidad `BATCH` o `SERIAL` y, si corresponde,
+   control de vencimiento e inspección obligatoria.
+2. Crea el lote en `/traceability/batches/new/` o la serie en
+   `/traceability/serials/new/`. Las identidades no contienen cantidades ni una
+   ubicación editable.
+3. Registra un ingreso. Si el producto requiere inspección, recibe en
+   `PENDING_INSPECTION` o `QUARANTINE`; de otro modo puede ingresar `RELEASED`.
+4. Crea una inspección en `/quality/inspections/new/`. Las decisiones permiten
+   liberar, poner en cuarentena, observar, bloquear, rechazar o marcar vencido.
+5. Publica la inspección. El servicio genera un movimiento `QUALITY_CHANGE` que
+   traslada total o parcialmente la cantidad entre estados sin cambiar el total
+   físico. Para corregirlo usa la reversión de la inspección; la reversión genérica
+   de inventario no acepta cambios de calidad.
+6. Consulta el lote o la serie para ver saldos, ubicación derivada, movimientos,
+   inspecciones e historial. Los publicados y el kardex permanecen inmutables.
+
+Una serie solo puede sumar una unidad física y no puede estar simultáneamente en
+dos saldos positivos. Un lote puede ocupar varias ubicaciones y estados. Las
+salidas exigen `RELEASED`; un lote vencido tampoco puede salir ni transferirse
+como liberado.
+
+### FEFO y vencimientos
+
+`/traceability/fefo/` simula First Expired, First Out. Ordena stock asignable por
+vencimiento, fabricación, recepción, código y PK, distribuye la sugerencia entre
+lotes e informa faltantes. Es una consulta: no reserva, no publica movimientos y
+no modifica stock.
+
+El escaneo de vencimientos es de solo lectura por defecto:
+
+```powershell
+docker compose exec web python manage.py process_expired_batches
+docker compose exec web python manage.py process_expired_batches --product CODIGO
+```
+
+Para aplicar el cambio a `EXPIRED`, se requiere un usuario activo con permiso:
+
+```powershell
+docker compose exec web python manage.py process_expired_batches --apply --actor USUARIO
+```
+
+La aplicación crea inspecciones `MARK_EXPIRED`, utiliza el mismo motor y es
+idempotente. Puede programarse en infraestructura posteriormente; CORE5 no añade
+Celery ni tareas externas.
+
+La integridad puede limitarse por identidad:
+
+```powershell
+docker compose exec web python manage.py verify_inventory_integrity --product CODIGO --batch LOTE
+docker compose exec web python manage.py verify_inventory_integrity --product CODIGO --serial SERIE
+```
+
+### Permisos y rutas
+
+- Administrador: todas las capacidades.
+- Operador de almacén: gestiona lotes y series, consulta FEFO y crea borradores
+  de inspección; no publica, revierte ni procesa vencimientos.
+- Jefe de almacén y Calidad: gestionan identidades, publican y revierten
+  decisiones, procesan vencimientos y consultan auditoría.
+- Asesor y Operador comercial: consulta de stock y lotes liberados; el Asesor
+  también consulta FEFO.
+- Auditor: consulta lotes, series, inspecciones, stock, kardex y auditoría, sin
+  mutación.
+
+Rutas principales: `/traceability/`, `/traceability/batches/`,
+`/traceability/serials/`, `/traceability/fefo/`, `/quality/inspections/` y
+`/audit/traceability/`.
+
+CORE5 no incluye pedidos —previstos para CORE6— ni reservas comerciales
+—previstas para CORE7—. Tampoco incluye compras, costos, valoración, precios,
+impuestos, facturación, contabilidad, finanzas ni SUNAT.

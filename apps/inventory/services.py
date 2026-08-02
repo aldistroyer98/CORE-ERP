@@ -9,10 +9,11 @@ from django.utils import timezone
 from apps.audit.models import InventoryAuditEvent
 from apps.audit.services import record_inventory_event
 from apps.catalog.models import Product
+from apps.traceability.models import Batch, QualityStatus, SerialNumber
 
 from .models import StockBalance, StockLedgerEntry, StockMovement, StockMovementLine
 
-BalanceKey = tuple[int, int, int | None]
+BalanceKey = tuple[int, int, int | None, int | None, int | None, str]
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,26 @@ def _require_active_actor(actor, permission: str) -> None:
         raise PermissionDenied("No tienes permiso para realizar esta operación.")
 
 
-def _authorize_movement_type(movement: StockMovement, actor) -> None:
+def _authorize_movement_type(movement: StockMovement, actor, *, allow_quality_change: bool) -> None:
+    is_quality_reversal = bool(
+        movement.movement_type == StockMovement.MovementType.REVERSAL
+        and movement.reverses_id
+        and movement.reverses.movement_type == StockMovement.MovementType.QUALITY_CHANGE
+    )
+    if movement.movement_type == StockMovement.MovementType.QUALITY_CHANGE:
+        if not allow_quality_change:
+            raise ValidationError(
+                "Los cambios de calidad solo pueden publicarse mediante el servicio de calidad."
+            )
+        _require_active_actor(actor, "traceability.post_quality_inspection")
+        return
+    if is_quality_reversal:
+        if not allow_quality_change:
+            raise ValidationError(
+                "Los cambios de calidad solo pueden revertirse mediante el servicio de calidad."
+            )
+        _require_active_actor(actor, "traceability.reverse_quality_inspection")
+        return
     _require_active_actor(actor, "inventory.post_stock_movement")
     if movement.movement_type in {
         StockMovement.MovementType.ADJUSTMENT_IN,
@@ -45,12 +65,26 @@ def _authorize_movement_type(movement: StockMovement, actor) -> None:
         raise PermissionDenied("No tienes permiso para realizar ajustes de inventario.")
 
 
-def _key(product_id: int, warehouse_id: int, location_id: int | None) -> BalanceKey:
-    return product_id, warehouse_id, location_id
+def _key(
+    product_id: int,
+    warehouse_id: int,
+    location_id: int | None,
+    batch_id: int | None,
+    serial_number_id: int | None,
+    quality_status: str,
+) -> BalanceKey:
+    return (
+        product_id,
+        warehouse_id,
+        location_id,
+        batch_id,
+        serial_number_id,
+        quality_status,
+    )
 
 
-def _sort_key(key: BalanceKey) -> tuple[int, int, int]:
-    return key[0], key[1], key[2] or 0
+def _sort_key(key: BalanceKey) -> tuple[int, int, int, int, int, str]:
+    return key[0], key[1], key[2] or 0, key[3] or 0, key[4] or 0, key[5]
 
 
 def _ledger_specs(lines: list[StockMovementLine]) -> list[LedgerSpec]:
@@ -61,7 +95,14 @@ def _ledger_specs(lines: list[StockMovementLine]) -> list[LedgerSpec]:
                 LedgerSpec(
                     line=line,
                     side=StockLedgerEntry.EntrySide.SOURCE,
-                    key=_key(line.product_id, line.source_warehouse_id, line.source_location_id),
+                    key=_key(
+                        line.product_id,
+                        line.source_warehouse_id,
+                        line.source_location_id,
+                        line.batch_id,
+                        line.serial_number_id,
+                        line.source_quality_status,
+                    ),
                     delta=-line.quantity,
                 )
             )
@@ -74,6 +115,9 @@ def _ledger_specs(lines: list[StockMovementLine]) -> list[LedgerSpec]:
                         line.product_id,
                         line.destination_warehouse_id,
                         line.destination_location_id,
+                        line.batch_id,
+                        line.serial_number_id,
+                        line.destination_quality_status,
                     ),
                     delta=line.quantity,
                 )
@@ -86,6 +130,8 @@ def _validate_reversal_lines(movement: StockMovement, lines: list[StockMovementL
         line.line_number: line
         for line in movement.reverses.lines.select_related(
             "product",
+            "batch",
+            "serial_number",
             "source_warehouse",
             "source_location",
             "destination_warehouse",
@@ -98,24 +144,36 @@ def _validate_reversal_lines(movement: StockMovement, lines: list[StockMovementL
         original = original_lines.get(line.line_number)
         if not original or (
             line.product_id,
+            line.batch_id,
+            line.serial_number_id,
             line.quantity,
             line.source_warehouse_id,
             line.source_location_id,
+            line.source_quality_status,
             line.destination_warehouse_id,
             line.destination_location_id,
+            line.destination_quality_status,
         ) != (
             original.product_id,
+            original.batch_id,
+            original.serial_number_id,
             original.quantity,
             original.destination_warehouse_id,
             original.destination_location_id,
+            original.destination_quality_status,
             original.source_warehouse_id,
             original.source_location_id,
+            original.source_quality_status,
         ):
             raise ValidationError("Las líneas de reversión deben invertir exactamente el original.")
 
 
 def _validate_lines(
-    movement: StockMovement, lines: list[StockMovementLine], *, allow_reversal: bool
+    movement: StockMovement,
+    lines: list[StockMovementLine],
+    *,
+    allow_reversal: bool,
+    allow_quality_change: bool,
 ) -> list[LedgerSpec]:
     if not lines:
         raise ValidationError("El movimiento debe contener al menos una línea.")
@@ -123,45 +181,97 @@ def _validate_lines(
         if not allow_reversal:
             raise ValidationError("Las reversiones solo pueden generarse mediante el servicio.")
         _validate_reversal_lines(movement, lines)
+    if (
+        movement.movement_type == StockMovement.MovementType.QUALITY_CHANGE
+        and not allow_quality_change
+    ):
+        raise ValidationError(
+            "Los cambios de calidad solo pueden generarse mediante el servicio de calidad."
+        )
     for line in lines:
+        original_quality = (
+            line.source_quality_status,
+            line.destination_quality_status,
+        )
         line.full_clean()
+        if original_quality != (
+            line.source_quality_status,
+            line.destination_quality_status,
+        ):
+            line.save(
+                update_fields=(
+                    "source_quality_status",
+                    "destination_quality_status",
+                )
+            )
     return _ledger_specs(lines)
 
 
 def _ensure_and_lock_balances(keys: list[BalanceKey]) -> dict[BalanceKey, StockBalance]:
     product_ids = sorted({key[0] for key in keys})
+    batch_ids = sorted({key[3] for key in keys if key[3]})
+    serial_ids = sorted({key[4] for key in keys if key[4]})
     list(Product.objects.select_for_update().filter(pk__in=product_ids).order_by("pk"))
-    for product_id, warehouse_id, location_id in keys:
+    list(Batch.objects.select_for_update().filter(pk__in=batch_ids).order_by("pk"))
+    list(SerialNumber.objects.select_for_update().filter(pk__in=serial_ids).order_by("pk"))
+
+    for key in keys:
+        lookup = {
+            "product_id": key[0],
+            "warehouse_id": key[1],
+            "location_id": key[2],
+            "batch_id": key[3],
+            "serial_number_id": key[4],
+            "quality_status": key[5],
+        }
         try:
             with transaction.atomic():
-                StockBalance.objects.get_or_create(
-                    product_id=product_id,
-                    warehouse_id=warehouse_id,
-                    location_id=location_id,
-                )
+                StockBalance.objects.get_or_create(**lookup)
         except IntegrityError:
-            if not StockBalance.objects.filter(
-                product_id=product_id,
-                warehouse_id=warehouse_id,
-                location_id=location_id,
-            ).exists():
+            if not StockBalance.objects.filter(**lookup).exists():
                 raise
+
+    if serial_ids:
+        list(
+            StockBalance.objects.select_for_update()
+            .filter(serial_number_id__in=serial_ids)
+            .order_by(
+                "serial_number_id",
+                "product_id",
+                "warehouse_id",
+                "location_id",
+                "quality_status",
+                "pk",
+            )
+        )
+
     locked: dict[BalanceKey, StockBalance] = {}
     for key in keys:
         balance = StockBalance.objects.select_for_update().get(
-            product_id=key[0], warehouse_id=key[1], location_id=key[2]
+            product_id=key[0],
+            warehouse_id=key[1],
+            location_id=key[2],
+            batch_id=key[3],
+            serial_number_id=key[4],
+            quality_status=key[5],
         )
         locked[key] = balance
     return locked
 
 
-def _post_locked(movement_id: int, actor, *, allow_reversal: bool = False) -> PostingResult:
+def _post_locked(
+    movement_id: int,
+    actor,
+    *,
+    allow_reversal: bool = False,
+    allow_quality_change: bool = False,
+) -> PostingResult:
     movement = StockMovement.objects.select_for_update().get(pk=movement_id)
     if movement.status == StockMovement.Status.POSTED:
         return PostingResult(movement=movement, already_posted=True)
     if movement.status == StockMovement.Status.REVERSED:
         raise ValidationError("Un movimiento revertido no puede volver a publicarse.")
-    _authorize_movement_type(movement, actor)
+    _authorize_movement_type(movement, actor, allow_quality_change=allow_quality_change)
     if movement.movement_type == StockMovement.MovementType.REVERSAL and not allow_reversal:
         raise ValidationError("Las reversiones solo pueden generarse mediante el servicio.")
     movement.full_clean()
@@ -169,25 +279,50 @@ def _post_locked(movement_id: int, actor, *, allow_reversal: bool = False) -> Po
         movement.lines.select_related(
             "product__category",
             "product__stock_uom",
+            "batch",
+            "serial_number",
             "source_warehouse",
             "source_location",
             "destination_warehouse",
             "destination_location",
         ).order_by("line_number", "pk")
     )
-    specs = _validate_lines(movement, lines, allow_reversal=allow_reversal)
+    specs = _validate_lines(
+        movement,
+        lines,
+        allow_reversal=allow_reversal,
+        allow_quality_change=allow_quality_change,
+    )
     keys = sorted({spec.key for spec in specs}, key=_sort_key)
     balances = _ensure_and_lock_balances(keys)
     deltas: dict[BalanceKey, Decimal] = defaultdict(lambda: Decimal("0"))
     for spec in specs:
         deltas[spec.key] += spec.delta
+
     final_quantities: dict[BalanceKey, Decimal] = {}
     for key in keys:
         balance = balances[key]
         final = balance.physical_quantity + deltas[key]
-        if final < 0 or final - balance.reserved_quantity - balance.blocked_quantity < 0:
+        if final < 0:
             raise ValidationError("Stock insuficiente para completar la salida.")
         final_quantities[key] = final
+
+    serial_deltas: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
+    for key, delta in deltas.items():
+        if key[4]:
+            serial_deltas[key[4]] += delta
+    for serial_id, delta in serial_deltas.items():
+        current = sum(
+            StockBalance.objects.filter(serial_number_id=serial_id).values_list(
+                "physical_quantity", flat=True
+            ),
+            Decimal("0"),
+        )
+        final_total = current + delta
+        if final_total < 0 or final_total > 1:
+            raise ValidationError(
+                "Una serie puede tener como máximo una unidad física en una sola ubicación."
+            )
 
     now = timezone.now()
     running = {key: balances[key].physical_quantity for key in keys}
@@ -201,6 +336,9 @@ def _post_locked(movement_id: int, actor, *, allow_reversal: bool = False) -> Po
             product_id=spec.key[0],
             warehouse_id=spec.key[1],
             location_id=spec.key[2],
+            batch_id=spec.key[3],
+            serial_number_id=spec.key[4],
+            quality_status=spec.key[5],
             quantity_delta=spec.delta,
             balance_after=running[spec.key],
             actor=actor,
@@ -209,8 +347,13 @@ def _post_locked(movement_id: int, actor, *, allow_reversal: bool = False) -> Po
         entry.full_clean()
         entry.save(force_insert=True)
     for key in keys:
+        final = final_quantities[key]
+        blocked = Decimal("0") if key[5] == QualityStatus.RELEASED else final
         StockBalance.objects.filter(pk=balances[key].pk).update(
-            physical_quantity=final_quantities[key], updated_at=now
+            physical_quantity=final,
+            blocked_quantity=blocked,
+            reserved_quantity=Decimal("0"),
+            updated_at=now,
         )
     StockMovement.objects.filter(pk=movement.pk).update(
         status=StockMovement.Status.POSTED,
@@ -247,6 +390,23 @@ def post_stock_movement(movement: StockMovement | int, actor) -> PostingResult:
         raise
 
 
+def post_quality_change_movement(movement: StockMovement | int, actor) -> PostingResult:
+    movement_id = movement.pk if isinstance(movement, StockMovement) else movement
+    try:
+        with transaction.atomic():
+            return _post_locked(movement_id, actor, allow_quality_change=True)
+    except Exception as exc:
+        persisted = StockMovement.objects.filter(pk=movement_id).first()
+        if persisted:
+            record_inventory_event(
+                InventoryAuditEvent.EventType.POSTING_REJECTED,
+                movement=persisted,
+                actor=actor,
+                metadata={"error_type": type(exc).__name__, "result": "rejected"},
+            )
+        raise
+
+
 def save_stock_movement_draft(*, form, formset, actor) -> StockMovement:
     _require_active_actor(actor, "inventory.create_stock_movement")
     with transaction.atomic():
@@ -266,6 +426,8 @@ def save_stock_movement_draft(*, form, formset, actor) -> StockMovement:
             StockMovement.MovementType.ADJUSTMENT_OUT,
         } and not actor.has_perm("inventory.perform_stock_adjustment"):
             raise PermissionDenied("No tienes permiso para crear ajustes de inventario.")
+        if movement.movement_type == StockMovement.MovementType.QUALITY_CHANGE:
+            raise ValidationError("El cambio de calidad no puede crearse manualmente.")
         movement.updated_by = actor
         movement.full_clean()
         movement.save()
@@ -289,15 +451,33 @@ def save_stock_movement_draft(*, form, formset, actor) -> StockMovement:
         return movement
 
 
-def reverse_stock_movement(movement: StockMovement | int, actor, reason: str) -> StockMovement:
+def _reverse_stock_movement(
+    movement: StockMovement | int,
+    actor,
+    reason: str,
+    *,
+    allow_quality_change: bool,
+) -> StockMovement:
     movement_id = movement.pk if isinstance(movement, StockMovement) else movement
     reason = reason.strip()
     try:
         with transaction.atomic():
-            _require_active_actor(actor, "inventory.reverse_stock_movement")
+            permission = (
+                "traceability.reverse_quality_inspection"
+                if allow_quality_change
+                else "inventory.reverse_stock_movement"
+            )
+            _require_active_actor(actor, permission)
             original = StockMovement.objects.select_for_update().get(pk=movement_id)
             if original.movement_type == StockMovement.MovementType.REVERSAL:
                 raise ValidationError("No se puede revertir una reversión.")
+            if (
+                original.movement_type == StockMovement.MovementType.QUALITY_CHANGE
+                and not allow_quality_change
+            ):
+                raise ValidationError(
+                    "Los cambios de calidad solo pueden revertirse desde su inspección."
+                )
             if original.status != StockMovement.Status.POSTED:
                 raise ValidationError("Solo un movimiento publicado puede revertirse.")
             if not reason:
@@ -317,6 +497,8 @@ def reverse_stock_movement(movement: StockMovement | int, actor, reason: str) ->
             reversal.save()
             original_lines = original.lines.select_related(
                 "product",
+                "batch",
+                "serial_number",
                 "source_warehouse",
                 "source_location",
                 "destination_warehouse",
@@ -327,16 +509,25 @@ def reverse_stock_movement(movement: StockMovement | int, actor, reason: str) ->
                     movement=reversal,
                     line_number=source.line_number,
                     product=source.product,
+                    batch=source.batch,
+                    serial_number=source.serial_number,
                     quantity=source.quantity,
                     source_warehouse=source.destination_warehouse,
                     source_location=source.destination_location,
+                    source_quality_status=source.destination_quality_status,
                     destination_warehouse=source.source_warehouse,
                     destination_location=source.source_location,
+                    destination_quality_status=source.source_quality_status,
                     notes=f"Inversión de línea {source.line_number}",
                 )
                 line.full_clean()
                 line.save()
-            result = _post_locked(reversal.pk, actor, allow_reversal=True)
+            result = _post_locked(
+                reversal.pk,
+                actor,
+                allow_reversal=True,
+                allow_quality_change=allow_quality_change,
+            )
             now = timezone.now()
             StockMovement.objects.filter(pk=original.pk).update(
                 status=StockMovement.Status.REVERSED,
@@ -363,3 +554,11 @@ def reverse_stock_movement(movement: StockMovement | int, actor, reason: str) ->
                 metadata={"error_type": type(exc).__name__, "result": "rejected"},
             )
         raise
+
+
+def reverse_stock_movement(movement: StockMovement | int, actor, reason: str) -> StockMovement:
+    return _reverse_stock_movement(movement, actor, reason, allow_quality_change=False)
+
+
+def reverse_quality_movement(movement: StockMovement | int, actor, reason: str) -> StockMovement:
+    return _reverse_stock_movement(movement, actor, reason, allow_quality_change=True)

@@ -3,11 +3,12 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import DecimalField, ExpressionWrapper, F, Q
+from django.db.models import Case, DecimalField, ExpressionWrapper, F, Q, Value, When
 from django.utils import timezone
 
 from apps.catalog.models import Product
 from apps.common.models import ActorTrackedModel, TimeStampedModel
+from apps.traceability.models import Batch, QualityStatus, SerialNumber
 from apps.warehouses.models import Warehouse, WarehouseLocation
 
 
@@ -25,6 +26,7 @@ class StockMovement(ActorTrackedModel, TimeStampedModel):
         ISSUE = "ISSUE", "Salida"
         ADJUSTMENT_IN = "ADJUSTMENT_IN", "Ajuste positivo"
         ADJUSTMENT_OUT = "ADJUSTMENT_OUT", "Ajuste negativo"
+        QUALITY_CHANGE = "QUALITY_CHANGE", "Cambio de calidad"
         REVERSAL = "REVERSAL", "Reversión"
 
     class Status(models.TextChoices):
@@ -118,10 +120,19 @@ class StockMovement(ActorTrackedModel, TimeStampedModel):
         elif self.reverses_id:
             errors["reverses"] = "Solo un movimiento de reversión puede enlazar otro movimiento."
         if (
+            self.movement_type == self.MovementType.QUALITY_CHANGE
+            and not getattr(self, "_service_quality_change", False)
+            and not self.pk
+        ):
+            errors["movement_type"] = (
+                "Los cambios de calidad solo pueden generarse mediante el servicio de calidad."
+            )
+        if (
             self.movement_type
             in {
                 self.MovementType.ADJUSTMENT_IN,
                 self.MovementType.ADJUSTMENT_OUT,
+                self.MovementType.QUALITY_CHANGE,
                 self.MovementType.REVERSAL,
             }
             and not self.reason.strip()
@@ -168,6 +179,22 @@ class StockMovementLine(models.Model):
         related_name="stock_movement_lines",
         on_delete=models.PROTECT,
     )
+    batch = models.ForeignKey(
+        Batch,
+        verbose_name="lote",
+        related_name="stock_movement_lines",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    serial_number = models.ForeignKey(
+        SerialNumber,
+        verbose_name="número de serie",
+        related_name="stock_movement_lines",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
     quantity = models.DecimalField("cantidad", max_digits=20, decimal_places=6)
     source_warehouse = models.ForeignKey(
         Warehouse,
@@ -201,6 +228,20 @@ class StockMovementLine(models.Model):
         blank=True,
         on_delete=models.PROTECT,
     )
+    source_quality_status = models.CharField(
+        "calidad origen",
+        max_length=24,
+        choices=QualityStatus.choices,
+        blank=True,
+        default="",
+    )
+    destination_quality_status = models.CharField(
+        "calidad destino",
+        max_length=24,
+        choices=QualityStatus.choices,
+        blank=True,
+        default="",
+    )
     notes = models.CharField("notas", max_length=255, blank=True)
 
     class Meta:
@@ -215,10 +256,14 @@ class StockMovementLine(models.Model):
                 fields=(
                     "movement",
                     "product",
+                    "batch",
+                    "serial_number",
                     "source_warehouse",
                     "source_location",
+                    "source_quality_status",
                     "destination_warehouse",
                     "destination_location",
+                    "destination_quality_status",
                 ),
                 name="inventory_line_equivalent_uniq",
                 nulls_distinct=False,
@@ -249,10 +294,48 @@ class StockMovementLine(models.Model):
         if self.product_id:
             if not self.product.is_active:
                 errors["product"] = "El producto debe estar activo."
-            elif self.product.tracking_mode != Product.TrackingMode.NONE:
-                errors["product"] = "El producto requiere control por lote o serie."
             elif not self.product.category.is_active or not self.product.stock_uom.is_active:
                 errors["product"] = "La categoría y unidad del producto deben estar activas."
+            tracking_mode = self.product.tracking_mode
+            if tracking_mode == Product.TrackingMode.NONE:
+                if self.batch_id or self.serial_number_id:
+                    errors["product"] = "El producto no utiliza lote ni número de serie."
+                if source and not self.source_quality_status:
+                    self.source_quality_status = QualityStatus.RELEASED
+                if destination and not self.destination_quality_status:
+                    self.destination_quality_status = QualityStatus.RELEASED
+                statuses = {
+                    status
+                    for status in (
+                        self.source_quality_status,
+                        self.destination_quality_status,
+                    )
+                    if status
+                }
+                if statuses.difference({QualityStatus.RELEASED}):
+                    errors["product"] = (
+                        "Los productos sin trazabilidad solo admiten calidad liberada."
+                    )
+            elif tracking_mode == Product.TrackingMode.BATCH:
+                if not self.batch_id or self.serial_number_id:
+                    errors["batch"] = (
+                        "Debe indicar el lote o serie exigido: esta línea requiere un lote."
+                    )
+                elif self.batch.product_id != self.product_id:
+                    errors["batch"] = "El lote no pertenece al producto indicado."
+                elif not self.batch.is_active:
+                    errors["batch"] = "El lote debe estar activo."
+            elif tracking_mode == Product.TrackingMode.SERIAL:
+                if not self.serial_number_id or self.batch_id:
+                    errors["serial_number"] = (
+                        "Debe indicar el lote o serie exigido: esta línea requiere una serie."
+                    )
+                elif self.serial_number.product_id != self.product_id:
+                    errors["serial_number"] = "La serie no pertenece al producto indicado."
+                elif not self.serial_number.is_active:
+                    errors["serial_number"] = "La serie debe estar activa."
+                if self.quantity != Decimal("1"):
+                    errors["quantity"] = "Una línea serializada debe tener cantidad uno."
         pairs = (
             ("source", self.source_warehouse, self.source_location),
             ("destination", self.destination_warehouse, self.destination_location),
@@ -271,14 +354,42 @@ class StockMovementLine(models.Model):
         }:
             if source or not destination:
                 errors["destination_warehouse"] = "El movimiento exige únicamente un destino."
+            if self.source_quality_status:
+                errors["source_quality_status"] = "Un ingreso no admite calidad de origen."
+            if not self.destination_quality_status:
+                errors["destination_quality_status"] = "Debe indicar la calidad de destino."
+            if movement_type == StockMovement.MovementType.RECEIPT and self.product_id:
+                allowed = (
+                    {QualityStatus.PENDING_INSPECTION, QualityStatus.QUARANTINE}
+                    if self.product.requires_quality_inspection
+                    and self.product.tracking_mode != Product.TrackingMode.NONE
+                    else {QualityStatus.RELEASED}
+                )
+                if self.destination_quality_status not in allowed:
+                    errors["destination_quality_status"] = (
+                        "La calidad de recepción no corresponde a la configuración del producto."
+                    )
         elif movement_type in {
             StockMovement.MovementType.ISSUE,
             StockMovement.MovementType.ADJUSTMENT_OUT,
         }:
             if not source or destination:
                 errors["source_warehouse"] = "El movimiento exige únicamente un origen."
+            if not self.source_quality_status:
+                errors["source_quality_status"] = "Debe indicar la calidad de origen."
+            if self.destination_quality_status:
+                errors["destination_quality_status"] = "Una salida no admite calidad de destino."
+            if (
+                movement_type == StockMovement.MovementType.ISSUE
+                and self.source_quality_status != QualityStatus.RELEASED
+            ):
+                errors["source_quality_status"] = "Las salidas solo admiten stock liberado."
+            if movement_type == StockMovement.MovementType.ISSUE and self.batch_id:
+                if self.batch.is_expired:
+                    errors["batch"] = "Un lote vencido no puede utilizarse en una salida."
         elif movement_type in {
             StockMovement.MovementType.TRANSFER,
+            StockMovement.MovementType.QUALITY_CHANGE,
             StockMovement.MovementType.REVERSAL,
         }:
             if not source and not destination:
@@ -287,9 +398,42 @@ class StockMovementLine(models.Model):
                 not source or not destination
             ):
                 errors["movement"] = "La transferencia exige origen y destino."
+            if movement_type == StockMovement.MovementType.TRANSFER:
+                if self.source_quality_status != self.destination_quality_status:
+                    errors["destination_quality_status"] = (
+                        "Una transferencia debe conservar la calidad."
+                    )
+                if not self.source_quality_status:
+                    errors["source_quality_status"] = "Debe indicar la calidad transferida."
+                if (
+                    self.batch_id
+                    and self.batch.is_expired
+                    and self.source_quality_status == QualityStatus.RELEASED
+                ):
+                    errors["batch"] = "Un lote vencido no puede transferirse como liberado."
+            if movement_type == StockMovement.MovementType.QUALITY_CHANGE:
+                if not source or not destination:
+                    errors["movement"] = "El cambio de calidad exige origen y destino."
+                if (
+                    self.source_warehouse_id,
+                    self.source_location_id,
+                ) != (
+                    self.destination_warehouse_id,
+                    self.destination_location_id,
+                ):
+                    errors["movement"] = "El cambio de calidad conserva la ubicación física."
+                if (
+                    not self.source_quality_status
+                    or not self.destination_quality_status
+                    or self.source_quality_status == self.destination_quality_status
+                ):
+                    errors["destination_quality_status"] = (
+                        "El cambio de calidad requiere estados diferentes."
+                    )
             if (
                 source
                 and destination
+                and movement_type == StockMovement.MovementType.TRANSFER
                 and (
                     self.source_warehouse_id,
                     self.source_location_id,
@@ -349,6 +493,63 @@ class StockBalanceQuerySet(models.QuerySet):
     def with_stock(self):
         return self.filter(physical_quantity__gt=0)
 
+    def released(self):
+        return self.filter(quality_status=QualityStatus.RELEASED)
+
+    def quarantined(self):
+        return self.filter(quality_status=QualityStatus.QUARANTINE)
+
+    def blocked(self):
+        return self.exclude(quality_status=QualityStatus.RELEASED)
+
+    def expired(self):
+        return self.filter(
+            Q(quality_status=QualityStatus.EXPIRED) | Q(batch__expiry_date__lt=timezone.localdate())
+        )
+
+    def with_allocatable(self):
+        available = ExpressionWrapper(
+            F("physical_quantity") - F("reserved_quantity") - F("blocked_quantity"),
+            output_field=DecimalField(max_digits=20, decimal_places=6),
+        )
+        return self.annotate(
+            _allocatable_quantity=Case(
+                When(
+                    Q(quality_status=QualityStatus.RELEASED)
+                    & Q(product__is_active=True)
+                    & (Q(batch__isnull=True) | Q(batch__is_active=True))
+                    & (
+                        Q(batch__isnull=True)
+                        | Q(batch__expiry_date__isnull=True)
+                        | Q(batch__expiry_date__gte=timezone.localdate())
+                    )
+                    & (Q(serial_number__isnull=True) | Q(serial_number__is_active=True)),
+                    then=available,
+                ),
+                default=Value(Decimal("0")),
+                output_field=DecimalField(max_digits=20, decimal_places=6),
+            )
+        )
+
+    def allocatable(self):
+        return self.with_allocatable().filter(_allocatable_quantity__gt=0)
+
+    def for_batch(self, batch):
+        return self.filter(batch=batch)
+
+    def for_serial(self, serial_number):
+        return self.filter(serial_number=serial_number)
+
+    def fefo_ordered(self):
+        return self.order_by(
+            F("batch__expiry_date").asc(nulls_last=True),
+            F("batch__manufacturing_date").asc(nulls_last=True),
+            F("batch__received_at").asc(nulls_last=True),
+            "batch__code",
+            "batch_id",
+            "pk",
+        )
+
 
 class StockBalance(models.Model):
     product = models.ForeignKey(
@@ -364,6 +565,29 @@ class StockBalance(models.Model):
         null=True,
         blank=True,
         on_delete=models.PROTECT,
+    )
+    batch = models.ForeignKey(
+        Batch,
+        verbose_name="lote",
+        related_name="stock_balances",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    serial_number = models.ForeignKey(
+        SerialNumber,
+        verbose_name="número de serie",
+        related_name="stock_balances",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    quality_status = models.CharField(
+        "estado de calidad",
+        max_length=24,
+        choices=QualityStatus.choices,
+        default=QualityStatus.RELEASED,
+        db_index=True,
     )
     physical_quantity = models.DecimalField(
         "cantidad física", max_digits=20, decimal_places=6, default=Decimal("0")
@@ -383,7 +607,14 @@ class StockBalance(models.Model):
         verbose_name_plural = "saldos de inventario"
         constraints = [
             models.UniqueConstraint(
-                fields=("product", "warehouse", "location"),
+                fields=(
+                    "product",
+                    "warehouse",
+                    "location",
+                    "batch",
+                    "serial_number",
+                    "quality_status",
+                ),
                 name="inventory_balance_key_uniq",
                 nulls_distinct=False,
             ),
@@ -400,15 +631,43 @@ class StockBalance(models.Model):
                 condition=Q(reserved_quantity__lte=F("physical_quantity") - F("blocked_quantity")),
                 name="inventory_balance_allocations_valid",
             ),
+            models.CheckConstraint(
+                condition=Q(reserved_quantity=0), name="inventory_balance_reserved_zero"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(quality_status=QualityStatus.RELEASED, blocked_quantity=0)
+                    | ~Q(quality_status=QualityStatus.RELEASED)
+                    & Q(blocked_quantity=F("physical_quantity"))
+                ),
+                name="inventory_balance_quality_blocking",
+            ),
+            models.CheckConstraint(
+                condition=Q(serial_number__isnull=True)
+                | Q(physical_quantity__gte=0, physical_quantity__lte=1),
+                name="inventory_balance_serial_unit",
+            ),
         ]
         indexes = [
             models.Index(fields=("warehouse", "product"), name="inventory_balance_wh_prod_idx"),
             models.Index(fields=("location", "product"), name="inventory_balance_loc_prod_idx"),
+            models.Index(fields=("batch", "quality_status"), name="inventory_balance_batch_q_idx"),
+            models.Index(
+                fields=("serial_number", "quality_status"), name="inventory_balance_serial_q_idx"
+            ),
         ]
 
     def __str__(self) -> str:
         place = self.location.code if self.location_id else "sin ubicación"
-        return f"{self.product.code} · {self.warehouse.code} · {place}"
+        identity = (
+            self.batch.code
+            if self.batch_id
+            else (self.serial_number.serial_number if self.serial_number_id else "sin trazabilidad")
+        )
+        return (
+            f"{self.product.code} · {identity} · {self.warehouse.code} · "
+            f"{place} · {self.get_quality_status_display()}"
+        )
 
     @property
     def available_quantity(self) -> Decimal:
@@ -418,13 +677,55 @@ class StockBalance(models.Model):
             self.physical_quantity - self.reserved_quantity - self.blocked_quantity,
         )
 
+    @property
+    def allocatable_quantity(self) -> Decimal:
+        if hasattr(self, "_allocatable_quantity"):
+            return self._allocatable_quantity
+        if self.quality_status != QualityStatus.RELEASED or not self.product.is_active:
+            return Decimal("0")
+        if self.batch_id and (not self.batch.is_active or self.batch.is_expired):
+            return Decimal("0")
+        if self.serial_number_id and not self.serial_number.is_active:
+            return Decimal("0")
+        return self.available_quantity
+
     def clean(self) -> None:
         super().clean()
         errors: dict[str, str] = {}
         if self.location_id and self.location.warehouse_id != self.warehouse_id:
             errors["location"] = "La ubicación no pertenece al almacén indicado."
+        if self.product_id:
+            if self.product.tracking_mode == Product.TrackingMode.NONE:
+                if self.batch_id or self.serial_number_id:
+                    errors["product"] = "El producto no admite lote ni serie."
+            elif self.product.tracking_mode == Product.TrackingMode.BATCH:
+                if not self.batch_id or self.serial_number_id:
+                    errors["batch"] = "El saldo requiere exclusivamente un lote."
+                elif self.batch.product_id != self.product_id:
+                    errors["batch"] = "El lote no pertenece al producto."
+            elif self.product.tracking_mode == Product.TrackingMode.SERIAL:
+                if not self.serial_number_id or self.batch_id:
+                    errors["serial_number"] = "El saldo requiere exclusivamente una serie."
+                elif self.serial_number.product_id != self.product_id:
+                    errors["serial_number"] = "La serie no pertenece al producto."
         if min(self.physical_quantity, self.reserved_quantity, self.blocked_quantity) < 0:
             errors["physical_quantity"] = "Las cantidades del saldo no pueden ser negativas."
+        if self.reserved_quantity != 0:
+            errors["reserved_quantity"] = "Las reservas todavía no están habilitadas."
+        expected_blocked = (
+            Decimal("0")
+            if self.quality_status == QualityStatus.RELEASED
+            else self.physical_quantity
+        )
+        if self.blocked_quantity != expected_blocked:
+            errors["blocked_quantity"] = (
+                "La cantidad bloqueada debe corresponder al estado de calidad."
+            )
+        if self.serial_number_id and self.physical_quantity not in {
+            Decimal("0"),
+            Decimal("1"),
+        }:
+            errors["physical_quantity"] = "Un saldo serial debe estar entre cero y uno."
         if self.reserved_quantity + self.blocked_quantity > self.physical_quantity:
             errors["reserved_quantity"] = "Las cantidades reservada y bloqueada superan el físico."
         if errors:
@@ -475,6 +776,29 @@ class StockLedgerEntry(models.Model):
         related_name="stock_ledger_entries",
         on_delete=models.PROTECT,
     )
+    batch = models.ForeignKey(
+        Batch,
+        verbose_name="lote",
+        related_name="stock_ledger_entries",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    serial_number = models.ForeignKey(
+        SerialNumber,
+        verbose_name="número de serie",
+        related_name="stock_ledger_entries",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    quality_status = models.CharField(
+        "estado de calidad",
+        max_length=24,
+        choices=QualityStatus.choices,
+        default=QualityStatus.RELEASED,
+        db_index=True,
+    )
     warehouse = models.ForeignKey(
         Warehouse,
         verbose_name="almacén",
@@ -520,11 +844,37 @@ class StockLedgerEntry(models.Model):
             models.Index(
                 fields=("product", "warehouse", "location", "effective_at"),
                 name="inventory_ledger_stock_idx",
-            )
+            ),
+            models.Index(fields=("batch", "quality_status"), name="inventory_ledger_batch_q_idx"),
+            models.Index(
+                fields=("serial_number", "quality_status"), name="inventory_ledger_serial_q_idx"
+            ),
         ]
 
     def __str__(self) -> str:
         return f"{self.movement.display_id} · {self.quantity_delta}"
+
+    def clean(self) -> None:
+        super().clean()
+        errors: dict[str, str] = {}
+        if self.product_id:
+            if self.product.tracking_mode == Product.TrackingMode.NONE:
+                if self.batch_id or self.serial_number_id:
+                    errors["product"] = "El kardex no admite trazabilidad para este producto."
+            elif self.product.tracking_mode == Product.TrackingMode.BATCH:
+                if not self.batch_id or self.serial_number_id:
+                    errors["batch"] = "El kardex requiere exclusivamente un lote."
+                elif self.batch.product_id != self.product_id:
+                    errors["batch"] = "El lote no pertenece al producto."
+            elif self.product.tracking_mode == Product.TrackingMode.SERIAL:
+                if not self.serial_number_id or self.batch_id:
+                    errors["serial_number"] = "El kardex requiere exclusivamente una serie."
+                elif self.serial_number.product_id != self.product_id:
+                    errors["serial_number"] = "La serie no pertenece al producto."
+        if self.location_id and self.location.warehouse_id != self.warehouse_id:
+            errors["location"] = "La ubicación no pertenece al almacén."
+        if errors:
+            raise ValidationError(errors)
 
     def save(self, *args, **kwargs) -> None:  # noqa: DJ012
         if self.pk:

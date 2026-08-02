@@ -197,10 +197,8 @@ def test_balance_constraints_manager_and_location_validation(
         warehouse=inventory_warehouse,
         location=inventory_location,
         physical_quantity=10,
-        reserved_quantity=2,
-        blocked_quantity=3,
     )
-    assert balance.available_quantity == 5
+    assert balance.available_quantity == 10
     assert list(StockBalance.objects.available()) == [balance]
     assert StockBalance.objects.for_product(inventory_product).get() == balance
     assert StockBalance.objects.for_warehouse(inventory_warehouse).get() == balance

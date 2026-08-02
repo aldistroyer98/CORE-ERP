@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}FEFO · CORE ERP{% endblock %}
+{% block content %}
+<section class="container py-4"><h1 class="h3">Sugerencia FEFO</h1><p class="text-secondary">Simulación de selección: no reserva ni modifica existencias.</p><form method="get" class="card card-body border-0 shadow-sm mb-3">{{ form.as_p }}<button class="btn btn-primary">Calcular propuesta</button></form>
+{% if suggestion %}<div class="card border-0 shadow-sm"><div class="card-header">Asignado {{ suggestion.allocated_quantity }} de {{ suggestion.requested_quantity }} · faltante {{ suggestion.missing_quantity }}</div><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Lote</th><th>Vencimiento</th><th>Almacén</th><th>Ubicación</th><th>Disponible</th><th>Sugerido</th></tr></thead><tbody>{% for item in suggestion.allocations %}<tr><td><a href="{% url 'traceability:batch-detail' item.batch.pk %}">{{ item.batch.code }}</a></td><td>{{ item.expiry_date|default:"—" }}</td><td>{{ item.warehouse }}</td><td>{{ item.location|default:"—" }}</td><td>{{ item.available_quantity }}</td><td>{{ item.suggested_quantity }}</td></tr>{% empty %}<tr><td colspan="6">No existe stock asignable.</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}</section>
+{% endblock %}

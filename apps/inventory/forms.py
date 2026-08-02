@@ -4,6 +4,7 @@ from django.forms import BaseInlineFormSet, inlineformset_factory
 
 from apps.catalog.models import Product
 from apps.common.forms import BootstrapFormMixin
+from apps.traceability.models import Batch, QualityStatus, SerialNumber
 from apps.warehouses.models import Warehouse, WarehouseLocation
 
 from .models import StockMovement, StockMovementLine
@@ -20,7 +21,11 @@ class StockMovementForm(BootstrapFormMixin, forms.ModelForm):
         choices = [
             choice
             for choice in StockMovement.MovementType.choices
-            if choice[0] != StockMovement.MovementType.REVERSAL
+            if choice[0]
+            not in {
+                StockMovement.MovementType.REVERSAL,
+                StockMovement.MovementType.QUALITY_CHANGE,
+            }
         ]
         if actor and not actor.has_perm("inventory.perform_stock_adjustment"):
             choices = [
@@ -42,19 +47,29 @@ class StockMovementLineForm(BootstrapFormMixin, forms.ModelForm):
         fields = (
             "line_number",
             "product",
+            "batch",
+            "serial_number",
             "quantity",
             "source_warehouse",
             "source_location",
+            "source_quality_status",
             "destination_warehouse",
             "destination_location",
+            "destination_quality_status",
             "notes",
         )
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.fields["product"].queryset = Product.objects.filter(
-            is_active=True, tracking_mode=Product.TrackingMode.NONE
-        ).select_related("stock_uom")
+        self.fields["product"].queryset = Product.objects.filter(is_active=True).select_related(
+            "stock_uom"
+        )
+        self.fields["batch"].queryset = (
+            Batch.objects.active().select_related("product").fefo_ordered()
+        )
+        self.fields["serial_number"].queryset = SerialNumber.objects.active().select_related(
+            "product"
+        )
         self.fields["source_warehouse"].queryset = Warehouse.objects.filter(is_active=True)
         self.fields["destination_warehouse"].queryset = Warehouse.objects.filter(is_active=True)
         self.fields["source_location"].queryset = WarehouseLocation.objects.filter(
@@ -63,6 +78,14 @@ class StockMovementLineForm(BootstrapFormMixin, forms.ModelForm):
         self.fields["destination_location"].queryset = WarehouseLocation.objects.filter(
             is_active=True, warehouse__is_active=True
         ).select_related("warehouse")
+        self.fields["source_quality_status"].choices = (
+            ("", "---------"),
+            *QualityStatus.choices,
+        )
+        self.fields["destination_quality_status"].choices = (
+            ("", "---------"),
+            *QualityStatus.choices,
+        )
         self.apply_bootstrap()
 
 
@@ -80,10 +103,14 @@ class StockMovementLineFormSet(BaseInlineFormSet):
             active_forms += 1
             key = (
                 data.get("product"),
+                data.get("batch"),
+                data.get("serial_number"),
                 data.get("source_warehouse"),
                 data.get("source_location"),
+                data.get("source_quality_status"),
                 data.get("destination_warehouse"),
                 data.get("destination_location"),
+                data.get("destination_quality_status"),
             )
             if key in keys:
                 raise ValidationError("No se permiten líneas equivalentes duplicadas.")

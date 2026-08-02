@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Inspección · CORE ERP{% endblock %}
+{% block content %}
+<section class="container py-4"><div class="row justify-content-center"><div class="col-lg-8"><h1 class="h3">{% if inspection %}Editar {{ inspection.inspection_number }}{% else %}Nueva inspección de calidad{% endif %}</h1><p class="text-secondary">Selecciona exactamente un lote o una serie. La publicación generará un movimiento de calidad.</p><form method="post" class="card card-body border-0 shadow-sm">{% csrf_token %}{{ form.as_p }}<button class="btn btn-primary">Guardar borrador</button></form></div></div></section>
+{% endblock %}

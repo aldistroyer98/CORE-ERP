@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Historial {{ batch.code }} · CORE ERP{% endblock %}
+{% block content %}
+<section class="container-fluid container-xl py-4"><div class="d-flex justify-content-between"><h1 class="h3">Historial del lote {{ batch.code }}</h1><a href="{% url 'traceability:batch-detail' batch.pk %}">Volver</a></div>
+  <div class="card border-0 shadow-sm mb-3"><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Fecha</th><th>Movimiento</th><th>Almacén</th><th>Ubicación</th><th>Calidad</th><th>Delta</th><th>Saldo</th></tr></thead><tbody>{% for entry in batch.stock_ledger_entries.all %}<tr><td>{{ entry.effective_at }}</td><td><a href="{% url 'inventory:movement-detail' entry.movement_id %}">{{ entry.movement.display_id }}</a></td><td>{{ entry.warehouse }}</td><td>{{ entry.location|default:"—" }}</td><td>{{ entry.get_quality_status_display }}</td><td>{{ entry.quantity_delta }}</td><td>{{ entry.balance_after }}</td></tr>{% empty %}<tr><td colspan="7">Sin movimientos.</td></tr>{% endfor %}</tbody></table></div></div>
+  <div class="card border-0 shadow-sm"><div class="card-header">Auditoría</div><ul class="list-group list-group-flush">{% for event in batch.traceability_audit_events.all %}<li class="list-group-item">{{ event.created_at }} · {{ event.get_event_type_display }} · {{ event.actor|default:"—" }}</li>{% empty %}<li class="list-group-item">Sin eventos.</li>{% endfor %}</ul></div>
+</section>
+{% endblock %}

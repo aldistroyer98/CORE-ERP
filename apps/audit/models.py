@@ -164,3 +164,88 @@ class InventoryAuditEvent(models.Model):
     @property
     def metadata_display(self) -> str:
         return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+class TraceabilityAuditEvent(models.Model):
+    class EventType(models.TextChoices):
+        BATCH_CREATED = "BATCH_CREATED", "Lote creado"
+        BATCH_UPDATED = "BATCH_UPDATED", "Lote actualizado"
+        BATCH_DEACTIVATED = "BATCH_DEACTIVATED", "Lote desactivado"
+        SERIAL_CREATED = "SERIAL_CREATED", "Serie creada"
+        SERIAL_UPDATED = "SERIAL_UPDATED", "Serie actualizada"
+        SERIAL_DEACTIVATED = "SERIAL_DEACTIVATED", "Serie desactivada"
+        INSPECTION_CREATED = "INSPECTION_CREATED", "Inspección creada"
+        INSPECTION_UPDATED = "INSPECTION_UPDATED", "Inspección actualizada"
+        INSPECTION_POSTED = "INSPECTION_POSTED", "Inspección publicada"
+        INSPECTION_REVERSED = "INSPECTION_REVERSED", "Inspección revertida"
+        INSPECTION_REJECTED = "INSPECTION_REJECTED", "Inspección rechazada"
+        EXPIRY_SCAN_COMPLETED = "EXPIRY_SCAN_COMPLETED", "Escaneo de vencidos completado"
+        EXPIRY_PROCESS_COMPLETED = (
+            "EXPIRY_PROCESS_COMPLETED",
+            "Procesamiento de vencidos completado",
+        )
+        FEFO_PREVIEWED = "FEFO_PREVIEWED", "Sugerencia FEFO consultada"
+
+    created_at = models.DateTimeField("fecha", auto_now_add=True, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="actor",
+        related_name="traceability_audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    event_type = models.CharField("evento", max_length=40, choices=EventType.choices, db_index=True)
+    batch = models.ForeignKey(
+        "traceability.Batch",
+        verbose_name="lote",
+        related_name="traceability_audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    serial_number = models.ForeignKey(
+        "traceability.SerialNumber",
+        verbose_name="número de serie",
+        related_name="traceability_audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    inspection = models.ForeignKey(
+        "traceability.QualityInspection",
+        verbose_name="inspección",
+        related_name="traceability_audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    metadata = models.JSONField("metadatos", default=dict, blank=True)
+    objects = ImmutableAuditQuerySet.as_manager()
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        verbose_name = "evento de auditoría de trazabilidad"
+        verbose_name_plural = "eventos de auditoría de trazabilidad"
+        indexes = [
+            models.Index(fields=("event_type", "created_at"), name="audit_trace_event_date_idx"),
+            models.Index(fields=("batch", "event_type"), name="audit_trace_batch_event_idx"),
+            models.Index(
+                fields=("serial_number", "event_type"), name="audit_trace_serial_event_idx"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_event_type_display()} · {self.created_at:%Y-%m-%d %H:%M:%S}"
+
+    def save(self, *args, **kwargs) -> None:
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("Los eventos de auditoría son inmutables.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Los eventos de auditoría son inmutables.")
+
+    @property
+    def metadata_display(self) -> str:
+        return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)

@@ -1,3 +1,4 @@
+from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models.functions import Lower
@@ -158,6 +159,9 @@ class Product(ActivatableModel, ActorTrackedModel, TimeStampedModel):
         "modo de trazabilidad", max_length=10, choices=TrackingMode.choices, db_index=True
     )
     requires_expiry_control = models.BooleanField("requiere control de vencimiento", default=False)
+    requires_quality_inspection = models.BooleanField(
+        "requiere inspección de calidad", default=False
+    )
     requires_cold_chain = models.BooleanField("requiere cadena de frío", default=False)
     minimum_storage_temperature_c = models.DecimalField(
         "temperatura mínima (°C)", max_digits=6, decimal_places=2, null=True, blank=True
@@ -220,6 +224,44 @@ class Product(ActivatableModel, ActorTrackedModel, TimeStampedModel):
             errors["requires_expiry_control"] = (
                 "El control de vencimiento requiere trazabilidad por lote."
             )
+        if (
+            self.tracking_mode == self.TrackingMode.SERIAL
+            and self.stock_uom_id
+            and self.stock_uom.allows_decimal
+        ):
+            errors["stock_uom"] = "Un producto serializado requiere una unidad no fraccionaria."
+        if self.pk:
+            persisted = (
+                type(self)
+                .objects.filter(pk=self.pk)
+                .values("tracking_mode", "requires_expiry_control")
+                .first()
+            )
+            inventory_line = apps.get_model("inventory", "StockMovementLine")
+            stock_balance = apps.get_model("inventory", "StockBalance")
+            stock_ledger = apps.get_model("inventory", "StockLedgerEntry")
+            batch_model = apps.get_model("traceability", "Batch")
+            serial_model = apps.get_model("traceability", "SerialNumber")
+            has_history = bool(
+                inventory_line.objects.filter(product=self).exists()
+                or stock_balance.objects.filter(product=self).exists()
+                or stock_ledger.objects.filter(product=self).exists()
+                or batch_model.objects.filter(product=self).exists()
+                or serial_model.objects.filter(product=self).exists()
+            )
+            if persisted and persisted["tracking_mode"] != self.tracking_mode and has_history:
+                errors["tracking_mode"] = (
+                    "La trazabilidad no puede cambiar cuando el producto tiene historial."
+                )
+            if (
+                persisted
+                and persisted["requires_expiry_control"]
+                and not self.requires_expiry_control
+                and batch_model.objects.filter(product=self, expiry_date__isnull=False).exists()
+            ):
+                errors["requires_expiry_control"] = (
+                    "No se puede desactivar el vencimiento cuando existen lotes controlados."
+                )
         if self.shelf_life_days is not None and self.shelf_life_days <= 0:
             errors["shelf_life_days"] = "La vida útil debe ser positiva."
         minimum = self.minimum_storage_temperature_c
@@ -240,4 +282,6 @@ class Product(ActivatableModel, ActorTrackedModel, TimeStampedModel):
         self.manufacturer_code = self.manufacturer_code.strip()
         self.name = normalize_spaces(self.name)
         self.regulatory_registration = self.regulatory_registration.strip()
+        if self.pk:
+            self.full_clean()
         super().save(*args, **kwargs)

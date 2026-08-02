@@ -11,6 +11,8 @@
         {% if perms.customers.view_customer %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'customers:list' %}"><strong>Clientes</strong><span class="text-secondary">Contactos y direcciones de entrega</span></a></div>{% endif %}
         {% if perms.warehouses.view_warehouse %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'warehouses:list' %}"><strong>Almacenes</strong><span class="text-secondary">Clasificaciones y ubicaciones internas</span></a></div>{% endif %}
         {% if perms.inventory.view_stock %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'inventory:dashboard' %}"><strong>Inventario</strong><span class="text-secondary">Existencias, movimientos y kardex</span></a></div>{% endif %}
+        {% if perms.traceability.view_batch_traceability %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'traceability:dashboard' %}"><strong>Trazabilidad</strong><span class="text-secondary">Lotes, series, vencimientos y FEFO</span></a></div>{% endif %}
+        {% if perms.traceability.view_qualityinspection %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'traceability:inspection-list' %}"><strong>Calidad</strong><span class="text-secondary">Inspecciones y cambios auditables de estado</span></a></div>{% endif %}
       </div>
     </div>
   </section>

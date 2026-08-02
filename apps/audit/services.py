@@ -145,3 +145,32 @@ def record_inventory_event(
     except Exception:
         logger.warning("No se pudo registrar un evento de auditoría de inventario.")
         return None
+
+
+def record_traceability_event(
+    event_type: str,
+    *,
+    actor=None,
+    batch=None,
+    serial_number=None,
+    inspection=None,
+    metadata: Mapping[str, Any] | None = None,
+):
+    """Persist an immutable, sanitized traceability or quality event."""
+    from .models import TraceabilityAuditEvent
+
+    user_model = get_user_model()
+    safe_actor = actor if isinstance(actor, user_model) and actor.pk else None
+    try:
+        with transaction.atomic():
+            return TraceabilityAuditEvent.objects.create(
+                event_type=event_type,
+                actor=safe_actor,
+                batch=batch,
+                serial_number=serial_number,
+                inspection=inspection,
+                metadata=sanitize_metadata(metadata),
+            )
+    except Exception:
+        logger.exception("No se pudo registrar un evento de auditoría de trazabilidad.")
+        return None

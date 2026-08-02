@@ -72,3 +72,31 @@ class InventoryAuditFilterForm(forms.Form):
             field.widget.attrs["class"] = (
                 "form-select" if isinstance(field.widget, forms.Select) else "form-control"
             )
+
+
+class TraceabilityAuditFilterForm(forms.Form):
+    event_type = forms.ChoiceField(label="Evento", required=False, choices=())
+    actor = forms.CharField(label="Actor", required=False, max_length=150)
+    product = forms.CharField(label="Producto", required=False, max_length=100)
+    batch = forms.CharField(label="Lote", required=False, max_length=100)
+    serial_number = forms.CharField(label="Serie", required=False, max_length=150)
+    inspection = forms.CharField(label="Inspección", required=False, max_length=30)
+    date_from = forms.DateField(
+        label="Desde", required=False, widget=forms.DateInput(attrs={"type": "date"})
+    )
+    date_to = forms.DateField(
+        label="Hasta", required=False, widget=forms.DateInput(attrs={"type": "date"})
+    )
+
+    def __init__(self, *args, **kwargs) -> None:
+        from .models import TraceabilityAuditEvent
+
+        super().__init__(*args, **kwargs)
+        self.fields["event_type"].choices = (
+            ("", "Todos"),
+            *TraceabilityAuditEvent.EventType.choices,
+        )
+        for field in self.fields.values():
+            field.widget.attrs["class"] = (
+                "form-select" if isinstance(field.widget, forms.Select) else "form-control"
+            )

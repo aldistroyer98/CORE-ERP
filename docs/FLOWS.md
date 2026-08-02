@@ -1,8 +1,8 @@
 ﻿# Flujos operativos — CORE ERP
 
-La Ejecución 04 habilita ingresos, transferencias, salidas, ajustes y reversiones
-para productos sin trazabilidad (`tracking_mode=NONE`). Los productos por lote o
-serie permanecen bloqueados hasta la Ejecución 05.
+La Ejecución 05 amplía los ingresos, transferencias, salidas, ajustes y
+reversiones de CORE4 para productos sin trazabilidad, por lote o por serie. Toda
+cantidad continúa originándose en movimientos publicados del mismo motor.
 
 ## 1. Ingreso de reactivos
 
@@ -16,6 +16,8 @@ Producto esperado
 → transferencia a disponible
 
 El ingreso a cuarentena aumenta el stock físico, pero no el disponible.
+La inspección genera un movimiento `QUALITY_CHANGE`; no edita el saldo. Puede
+liberar u observar solo una parte del lote y conserva ubicación e identidad.
 
 ## 2. Solicitud comercial
 
@@ -100,3 +102,13 @@ El stock total de la empresa no cambia.
 Cada confirmación se publica de forma atómica, actualiza la proyección de saldo
 y agrega entradas inmutables al kardex. Una corrección genera una reversión; no
 edita el movimiento original.
+
+## 9. Vencimiento y FEFO
+
+La fecha vencida vuelve `allocatable_quantity` igual a cero de inmediato. El
+comando `process_expired_batches` solo informa por defecto; con `--apply` y actor
+autorizado crea inspecciones `MARK_EXPIRED` y movimientos de calidad idempotentes.
+
+FEFO consulta únicamente stock `RELEASED`, activo y no vencido. Sugiere lotes en
+orden de vencimiento y puede repartir una cantidad entre varios, pero no reserva,
+no despacha y no modifica inventario.

@@ -111,3 +111,29 @@ con stock físico o disponible negativo. Una publicación repetida es idempotent
 Los movimientos publicados y sus líneas no se editan. Toda corrección se realiza
 mediante una reversión enlazada que conserva el libro original. Las restricciones
 de acceso por almacén se incorporarán en una ejecución posterior.
+
+## ADR-010 — Trazabilidad y calidad como dimensiones independientes
+
+`Product` conserva la identidad comercial; `Batch` o `SerialNumber` conservan la
+identidad trazable; `Warehouse` y `WarehouseLocation` conservan la posición
+física; `QualityStatus` conserva la condición operativa. Ninguna clasificación de
+almacén sustituye el estado de calidad.
+
+La clave de `StockBalance` es producto, almacén, ubicación, lote, serie y calidad,
+con nulos no distintos. Esto permite que un lote esté parcialmente liberado,
+observado o bloqueado. Una serie puede sumar como máximo una unidad y su ubicación
+y calidad actuales se derivan de sus balances, no de campos editables duplicados.
+
+`available_quantity` conserva la fórmula general. `allocatable_quantity` es cero
+salvo para stock `RELEASED` con producto e identidad activos y lote no vencido.
+Las futuras reservas usarán esta propiedad, pero CORE5 no implementa reservas.
+
+Las transiciones de calidad crean movimientos `QUALITY_CHANGE` balanceados, con
+salida del estado anterior y entrada al nuevo en la misma ubicación. El ledger
+permanece inmutable. Su reversión solo se autoriza mediante la inspección de
+calidad asociada.
+
+FEFO es una consulta determinista que ordena por vencimiento, fabricación,
+recepción, código y PK. Sugiere cantidades sin reservar ni modificar stock. Los
+vencimientos se detectan por fecha local; su aplicación explícita usa inspecciones
+`MARK_EXPIRED`, no actualizaciones directas de saldo.

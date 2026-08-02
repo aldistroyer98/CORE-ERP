@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "apps.catalog.apps.CatalogConfig",
     "apps.customers.apps.CustomersConfig",
     "apps.warehouses.apps.WarehousesConfig",
+    "apps.traceability.apps.TraceabilityConfig",
     "apps.inventory.apps.InventoryConfig",
 ]
 

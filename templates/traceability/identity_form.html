@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{% if object %}Editar{% else %}Crear{% endif %} trazabilidad · CORE ERP{% endblock %}
+{% block content %}
+<section class="container py-4"><div class="row justify-content-center"><div class="col-lg-8">
+  <div class="d-flex justify-content-between"><h1 class="h3">{% if object %}Editar {{ object }}{% else %}Crear registro trazable{% endif %}</h1><a href="javascript:history.back()">Volver</a></div>
+  <form method="post" class="card card-body border-0 shadow-sm">{% csrf_token %}{{ form.as_p }}<button class="btn btn-primary" type="submit">Guardar</button></form>
+</div></div></section>
+{% endblock %}

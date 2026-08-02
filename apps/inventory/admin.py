@@ -12,11 +12,15 @@ class StockMovementLineInline(admin.TabularInline):
     fields = (
         "line_number",
         "product",
+        "batch",
+        "serial_number",
         "quantity",
         "source_warehouse",
         "source_location",
+        "source_quality_status",
         "destination_warehouse",
         "destination_location",
+        "destination_quality_status",
         "notes",
     )
 
@@ -108,12 +112,33 @@ class StockMovementAdmin(admin.ModelAdmin):
 
 @admin.register(StockMovementLine)
 class StockMovementLineAdmin(admin.ModelAdmin):
-    list_display = ("movement", "line_number", "product", "quantity")
-    list_filter = ("movement__status",)
-    search_fields = ("movement__id", "product__code", "product__name")
+    list_display = (
+        "movement",
+        "line_number",
+        "product",
+        "batch",
+        "serial_number",
+        "quantity",
+        "source_quality_status",
+        "destination_quality_status",
+    )
+    list_filter = (
+        "movement__status",
+        "source_quality_status",
+        "destination_quality_status",
+    )
+    search_fields = (
+        "movement__id",
+        "product__code",
+        "product__name",
+        "batch__code",
+        "serial_number__serial_number",
+    )
     autocomplete_fields = (
         "movement",
         "product",
+        "batch",
+        "serial_number",
         "source_warehouse",
         "source_location",
         "destination_warehouse",
@@ -156,17 +181,30 @@ class StockBalanceAdmin(ReadOnlyInventoryAdmin):
         "product",
         "warehouse",
         "location",
+        "batch",
+        "serial_number",
+        "quality_status",
         "physical_quantity",
         "reserved_quantity",
         "blocked_quantity",
         "available_quantity",
     )
-    list_filter = ("warehouse",)
-    search_fields = ("product__code", "product__name", "warehouse__code", "location__code")
+    list_filter = ("warehouse", "quality_status")
+    search_fields = (
+        "product__code",
+        "product__name",
+        "warehouse__code",
+        "location__code",
+        "batch__code",
+        "serial_number__serial_number",
+    )
     readonly_fields = (
         "product",
         "warehouse",
         "location",
+        "batch",
+        "serial_number",
+        "quality_status",
         "physical_quantity",
         "reserved_quantity",
         "blocked_quantity",
@@ -182,11 +220,21 @@ class StockLedgerEntryAdmin(ReadOnlyInventoryAdmin):
         "product",
         "warehouse",
         "location",
+        "batch",
+        "serial_number",
+        "quality_status",
         "quantity_delta",
         "balance_after",
     )
-    list_filter = ("entry_side", "warehouse", "effective_at")
-    search_fields = ("movement__id", "product__code", "warehouse__code", "location__code")
+    list_filter = ("entry_side", "warehouse", "quality_status", "effective_at")
+    search_fields = (
+        "movement__id",
+        "product__code",
+        "warehouse__code",
+        "location__code",
+        "batch__code",
+        "serial_number__serial_number",
+    )
     readonly_fields = (
         "created_at",
         "effective_at",
@@ -196,6 +244,9 @@ class StockLedgerEntryAdmin(ReadOnlyInventoryAdmin):
         "product",
         "warehouse",
         "location",
+        "batch",
+        "serial_number",
+        "quality_status",
         "quantity_delta",
         "balance_after",
         "actor",

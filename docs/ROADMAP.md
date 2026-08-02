@@ -82,8 +82,9 @@ estructura de almacenes y ubicaciones.
 
 ## Fase 3 — Motor de inventario
 
-**Estado:** motor básico implementado como Ejecución 04. Lotes, series, estados
-de calidad, reservas y procesos posteriores continúan pendientes.
+**Estado:** motor básico implementado como Ejecución 04 y trazabilidad, calidad,
+vencimientos y FEFO implementados como Ejecución 05. Las reservas y procesos
+comerciales posteriores continúan pendientes.
 
 ### Funcionalidades
 
@@ -195,6 +196,10 @@ trazabilidad completa.
 ---
 
 ## Fase 7 — Calidad y vencimientos
+
+**Estado parcial:** CORE5 implementa estados de calidad, inspecciones,
+vencimientos, FEFO y trazabilidad. Devoluciones y alertas automáticas permanecen
+pendientes y no se anticipan con modelos vacíos.
 
 ### Funcionalidades
 

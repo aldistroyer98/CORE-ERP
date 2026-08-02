@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Trazabilidad · CORE ERP{% endblock %}
+{% block content %}
+<section class="container py-4">
+  <div class="d-flex justify-content-between align-items-center mb-4"><div><h1 class="h3">Trazabilidad y calidad</h1><p class="text-secondary mb-0">Lotes, series, vencimientos y decisiones de calidad.</p></div></div>
+  <div class="row row-cols-1 row-cols-md-4 g-3 mb-4">
+    <div class="col"><div class="card card-body border-0 shadow-sm"><span class="text-secondary">Lotes activos</span><strong class="h3">{{ active_batches }}</strong></div></div>
+    <div class="col"><div class="card card-body border-0 shadow-sm"><span class="text-secondary">Lotes vencidos</span><strong class="h3">{{ expired_batches }}</strong></div></div>
+    <div class="col"><div class="card card-body border-0 shadow-sm"><span class="text-secondary">Series con existencia</span><strong class="h3">{{ serials_with_stock }}</strong></div></div>
+    <div class="col"><div class="card card-body border-0 shadow-sm"><span class="text-secondary">Inspecciones borrador</span><strong class="h3">{{ draft_inspections }}</strong></div></div>
+  </div>
+  <div class="list-group shadow-sm">
+    <a class="list-group-item list-group-item-action" href="{% url 'traceability:batch-list' %}"><strong>Lotes</strong><br><span class="text-secondary">Fechas, existencias y calidad por lote.</span></a>
+    {% if perms.traceability.view_serial_traceability %}<a class="list-group-item list-group-item-action" href="{% url 'traceability:serial-list' %}"><strong>Números de serie</strong><br><span class="text-secondary">Ubicación y trazabilidad derivadas del kardex.</span></a>{% endif %}
+    {% if perms.traceability.view_qualityinspection %}<a class="list-group-item list-group-item-action" href="{% url 'traceability:inspection-list' %}"><strong>Inspecciones de calidad</strong><br><span class="text-secondary">Cuarentena, liberación, observación, bloqueo, rechazo y vencimiento.</span></a>{% endif %}
+    {% if perms.traceability.view_fefo %}<a class="list-group-item list-group-item-action" href="{% url 'traceability:fefo' %}"><strong>Sugerencia FEFO</strong><br><span class="text-secondary">Consulta sin reserva ni modificación de stock.</span></a>{% endif %}
+  </div>
+</section>
+{% endblock %}

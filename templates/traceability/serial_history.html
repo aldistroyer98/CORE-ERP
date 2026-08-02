@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Historial {{ serial.serial_number }} · CORE ERP{% endblock %}
+{% block content %}
+<section class="container-fluid container-xl py-4"><div class="d-flex justify-content-between"><h1 class="h3">Historial de serie {{ serial.serial_number }}</h1><a href="{% url 'traceability:serial-detail' serial.pk %}">Volver</a></div>
+  <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Fecha</th><th>Movimiento</th><th>Almacén</th><th>Ubicación</th><th>Calidad</th><th>Delta</th><th>Saldo</th></tr></thead><tbody>{% for entry in serial.history %}<tr><td>{{ entry.effective_at }}</td><td><a href="{% url 'inventory:movement-detail' entry.movement_id %}">{{ entry.movement.display_id }}</a></td><td>{{ entry.warehouse }}</td><td>{{ entry.location|default:"—" }}</td><td>{{ entry.get_quality_status_display }}</td><td>{{ entry.quantity_delta }}</td><td>{{ entry.balance_after }}</td></tr>{% empty %}<tr><td colspan="7">Sin movimientos.</td></tr>{% endfor %}</tbody></table></div></div></section>
+{% endblock %}
