@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      DJANGO_SECRET_KEY: test-only-secret-key-that-is-never-used-in-production
+      DJANGO_DEBUG: "false"
+      DJANGO_ALLOWED_HOSTS: testserver,localhost
+      DJANGO_CSRF_TRUSTED_ORIGINS: http://testserver
+      DATABASE_NAME: core_erp_test
+      DATABASE_USER: core_erp
+      DATABASE_PASSWORD: core_erp_ci_only
+      DATABASE_HOST: localhost
+      DATABASE_PORT: "5432"
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: core_erp_test
+          POSTGRES_USER: core_erp
+          POSTGRES_PASSWORD: core_erp_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U core_erp -d core_erp_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements/development.txt
+
+      - name: Comprobar migraciones pendientes
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Ejecutar comprobaciones de Django
+        run: python manage.py check
+
+      - name: Aplicar migraciones
+        run: python manage.py migrate --noinput
+
+      - name: Ejecutar Ruff
+        run: ruff check .
+
+      - name: Comprobar formato
+        run: ruff format --check .
+
+      - name: Ejecutar pruebas
+        run: pytest
+

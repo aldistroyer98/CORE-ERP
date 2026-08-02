@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Inicio · CORE ERP{% endblock %}
+
+{% block content %}
+  <section class="hero py-5">
+    <div class="container py-lg-4">
+      <div class="row align-items-center g-4">
+        <div class="col-lg-8">
+          <span class="badge text-bg-success mb-3">Entorno operativo</span>
+          <h1 class="display-5 fw-bold">Una base confiable para CORE ERP</h1>
+          <p class="lead text-secondary mb-4">
+            Esta versión establece la plataforma técnica para desarrollar de forma
+            gradual los procesos operativos de la empresa.
+          </p>
+          <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-primary" href="{% url 'admin:index' %}">Abrir administración</a>
+            <a class="btn btn-outline-secondary" href="{% url 'common:health' %}">Consultar estado</a>
+          </div>
+        </div>
+        <div class="col-lg-4">
+          <div class="card border-0 shadow-sm status-card">
+            <div class="card-body p-4">
+              <h2 class="h5">Base técnica disponible</h2>
+              <ul class="list-unstyled mb-0 text-secondary">
+                <li>Django 5.2</li>
+                <li>PostgreSQL 16</li>
+                <li>Docker Compose</li>
+                <li>Interfaz responsive</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="py-5 bg-white border-top">
+    <div class="container">
+      <h2 class="h3 mb-4">Próximos dominios del producto</h2>
+      <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-3">
+        {% for area in future_areas %}
+          <div class="col">
+            <div class="border rounded-3 p-3 h-100 bg-light-subtle">
+              <span class="fw-semibold">{{ area }}</span>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+      <p class="text-secondary mt-4 mb-0">
+        Estas funciones aún no están implementadas; se desarrollarán en fases posteriores.
+      </p>
+    </div>
+  </section>
+{% endblock %}

@@ -1,0 +1,30 @@
+:root {
+  --core-primary: #145da0;
+  --core-surface: #f4f7fb;
+}
+
+body {
+  background: var(--core-surface);
+  color: #172033;
+}
+
+.bg-primary,
+.btn-primary {
+  background-color: var(--core-primary) !important;
+  border-color: var(--core-primary) !important;
+}
+
+.hero {
+  background:
+    radial-gradient(circle at top right, rgb(20 93 160 / 12%), transparent 35%),
+    var(--core-surface);
+}
+
+.status-card {
+  border-left: 0.35rem solid #198754 !important;
+}
+
+.status-card li + li {
+  margin-top: 0.4rem;
+}
+
