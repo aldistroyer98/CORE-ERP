@@ -1,5 +1,9 @@
 ﻿# Flujos operativos — CORE ERP
 
+La Ejecución 04 habilita ingresos, transferencias, salidas, ajustes y reversiones
+para productos sin trazabilidad (`tracking_mode=NONE`). Los productos por lote o
+serie permanecen bloqueados hasta la Ejecución 05.
+
 ## 1. Ingreso de reactivos
 
 Producto esperado
@@ -92,3 +96,7 @@ Almacén origen
 → ingreso al destino
 
 El stock total de la empresa no cambia.
+
+Cada confirmación se publica de forma atómica, actualiza la proyección de saldo
+y agrega entradas inmutables al kardex. Una corrección genera una reversión; no
+edita el movimiento original.

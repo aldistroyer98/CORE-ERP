@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Inventario · CORE ERP{% endblock %}
+{% block content %}
+<section class="container py-4">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div><h1 class="h3">Inventario</h1><p class="text-secondary mb-0">Existencias físicas derivadas exclusivamente de movimientos publicados.</p></div>
+    {% if perms.inventory.create_stock_movement %}<a class="btn btn-primary" href="{% url 'inventory:movement-create' %}">Nuevo movimiento</a>{% endif %}
+  </div>
+  <div class="row row-cols-1 row-cols-md-3 g-3 mb-4">
+    <div class="col"><div class="card card-body border-0 shadow-sm"><span class="text-secondary">Saldos positivos</span><strong class="h3">{{ positive_balance_count }}</strong></div></div>
+    <div class="col"><div class="card card-body border-0 shadow-sm"><span class="text-secondary">Borradores</span><strong class="h3">{{ draft_count }}</strong></div></div>
+    <div class="col"><div class="card card-body border-0 shadow-sm"><span class="text-secondary">Publicados vigentes</span><strong class="h3">{{ posted_count }}</strong></div></div>
+  </div>
+  <div class="list-group shadow-sm">
+    <a class="list-group-item list-group-item-action" href="{% url 'inventory:stock-list' %}"><strong>Existencias</strong><br><span class="text-secondary">Físico, reservado, bloqueado y disponible.</span></a>
+    <a class="list-group-item list-group-item-action" href="{% url 'inventory:movement-list' %}"><strong>Movimientos</strong><br><span class="text-secondary">Ingresos, transferencias, salidas, ajustes y reversiones.</span></a>
+    {% if perms.inventory.view_stock_ledger %}<a class="list-group-item list-group-item-action" href="{% url 'inventory:ledger-list' %}"><strong>Kardex</strong><br><span class="text-secondary">Libro histórico inmutable.</span></a>{% endif %}
+  </div>
+</section>
+{% endblock %}

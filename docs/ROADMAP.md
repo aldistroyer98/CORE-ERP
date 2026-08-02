@@ -82,6 +82,9 @@ estructura de almacenes y ubicaciones.
 
 ## Fase 3 — Motor de inventario
 
+**Estado:** motor básico implementado como Ejecución 04. Lotes, series, estados
+de calidad, reservas y procesos posteriores continúan pendientes.
+
 ### Funcionalidades
 
 - Ingresos

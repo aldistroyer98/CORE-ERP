@@ -10,6 +10,7 @@
         {% if perms.catalog.view_product %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'catalog:product-list' %}"><strong>Productos</strong><span class="text-secondary">Catálogo, categorías, marcas y unidades</span></a></div>{% endif %}
         {% if perms.customers.view_customer %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'customers:list' %}"><strong>Clientes</strong><span class="text-secondary">Contactos y direcciones de entrega</span></a></div>{% endif %}
         {% if perms.warehouses.view_warehouse %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'warehouses:list' %}"><strong>Almacenes</strong><span class="text-secondary">Clasificaciones y ubicaciones internas</span></a></div>{% endif %}
+        {% if perms.inventory.view_stock %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'inventory:dashboard' %}"><strong>Inventario</strong><span class="text-secondary">Existencias, movimientos y kardex</span></a></div>{% endif %}
       </div>
     </div>
   </section>

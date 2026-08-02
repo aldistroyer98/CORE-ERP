@@ -66,6 +66,9 @@ jobs:
       - name: Crear datos de referencia
         run: python manage.py seed_reference_data
 
+      - name: Verificar integridad inicial de inventario
+        run: python manage.py verify_inventory_integrity
+
       - name: Ejecutar Ruff
         run: ruff check .
 

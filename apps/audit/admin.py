@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import MasterDataAuditEvent, SecurityAuditEvent
+from .models import InventoryAuditEvent, MasterDataAuditEvent, SecurityAuditEvent
 
 
 @admin.register(SecurityAuditEvent)
@@ -43,6 +43,23 @@ class MasterDataAuditEventAdmin(admin.ModelAdmin):
         "changes",
         "metadata",
     )
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
+
+
+@admin.register(InventoryAuditEvent)
+class InventoryAuditEventAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "event_type", "movement", "actor")
+    list_filter = ("event_type", "created_at")
+    search_fields = ("movement__id", "actor__username")
+    readonly_fields = ("created_at", "event_type", "movement", "actor", "metadata")
 
     def has_add_permission(self, request) -> bool:
         return False

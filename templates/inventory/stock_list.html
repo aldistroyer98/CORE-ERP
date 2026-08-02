@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Existencias · CORE ERP{% endblock %}
+{% block content %}
+<section class="container-fluid container-xl py-4">
+  <div class="d-flex justify-content-between mb-3"><div><h1 class="h3">Existencias</h1><p class="text-secondary">Disponible = físico − reservado − bloqueado.</p></div><a href="{% url 'inventory:dashboard' %}">Volver</a></div>
+  <form class="card card-body border-0 shadow-sm mb-3" method="get"><div class="row g-2">
+    <div class="col-lg-3"><input class="form-control" name="q" value="{{ filters.q }}" placeholder="Producto"></div>
+    <div class="col"><select class="form-select" name="warehouse"><option value="">Todos los almacenes</option>{% for item in warehouses %}<option value="{{ item.pk }}" {% if filters.warehouse == item.pk|stringformat:'s' %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></div>
+    <div class="col"><select class="form-select" name="location"><option value="">Todas las ubicaciones</option>{% for item in locations %}<option value="{{ item.pk }}" {% if filters.location == item.pk|stringformat:'s' %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></div>
+    <div class="col"><select class="form-select" name="order"><option value="product">Por producto</option><option value="warehouse" {% if filters.order == 'warehouse' %}selected{% endif %}>Por almacén</option><option value="quantity" {% if filters.order == 'quantity' %}selected{% endif %}>Por cantidad</option></select></div>
+    <div class="col-auto form-check align-self-center"><input class="form-check-input" type="checkbox" name="positive" value="true" id="positive" {% if filters.positive == 'true' %}checked{% endif %}><label class="form-check-label" for="positive">Solo positivos</label></div>
+    <div class="col-auto"><button class="btn btn-outline-primary">Filtrar</button></div>
+  </div></form>
+  <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table table-hover mb-0"><thead><tr><th>Producto</th><th>Almacén</th><th>Ubicación</th><th>Físico</th><th>Reservado</th><th>Bloqueado</th><th>Disponible</th></tr></thead><tbody>
+  {% for item in balances %}<tr><td>{{ item.product }}</td><td>{{ item.warehouse }}</td><td>{{ item.location|default:"—" }}</td><td>{{ item.physical_quantity }}</td><td>{{ item.reserved_quantity }}</td><td>{{ item.blocked_quantity }}</td><td class="fw-semibold">{{ item.available_quantity }}</td></tr>{% empty %}<tr><td colspan="7" class="text-center py-5 text-secondary">No hay saldos que coincidan con los filtros.</td></tr>{% endfor %}
+  </tbody></table></div></div>{% include "includes/pagination.html" %}
+</section>
+{% endblock %}

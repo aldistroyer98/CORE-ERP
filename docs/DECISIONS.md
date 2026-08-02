@@ -97,3 +97,17 @@ el estado de calidad de un lote. Ambos conceptos permanecerán independientes.
 Las direcciones de cliente son datos maestros. La copia histórica de la
 dirección utilizada por un pedido se implementará junto con ese dominio en la
 Ejecución 06.
+
+## ADR-009 — Ledger histórico y balance proyectado
+
+`StockLedgerEntry` es la fuente histórica inmutable de todo impacto físico.
+`StockBalance` es una proyección transaccional para consultas rápidas y nunca se
+edita desde formularios o Admin.
+
+La publicación valida el movimiento completo dentro de `transaction.atomic`,
+bloquea productos y balances en orden determinista y rechaza cualquier resultado
+con stock físico o disponible negativo. Una publicación repetida es idempotente.
+
+Los movimientos publicados y sus líneas no se editan. Toda corrección se realiza
+mediante una reversión enlazada que conserva el libro original. Las restricciones
+de acceso por almacén se incorporarán en una ejecución posterior.

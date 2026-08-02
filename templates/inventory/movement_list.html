@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Movimientos · CORE ERP{% endblock %}
+{% block content %}
+<section class="container-fluid container-xl py-4">
+  <div class="d-flex justify-content-between mb-3"><div><h1 class="h3">Movimientos de inventario</h1><a href="{% url 'inventory:dashboard' %}">Resumen</a> · <a href="{% url 'inventory:stock-list' %}">Existencias</a></div>{% if perms.inventory.create_stock_movement %}<a class="btn btn-primary" href="{% url 'inventory:movement-create' %}">Crear borrador</a>{% endif %}</div>
+  <form class="card card-body border-0 shadow-sm mb-3" method="get"><div class="row g-2">
+    <div class="col-lg-3"><input class="form-control" name="q" value="{{ filters.q }}" placeholder="Movimiento o referencia"></div>
+    <div class="col"><select class="form-select" name="movement_type"><option value="">Todos los tipos</option>{% for value,label in movement_types %}<option value="{{ value }}" {% if filters.movement_type == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="col"><select class="form-select" name="status"><option value="">Todos los estados</option>{% for value,label in statuses %}<option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="col"><input class="form-control" type="date" name="date_from" value="{{ filters.date_from }}"></div><div class="col"><input class="form-control" type="date" name="date_to" value="{{ filters.date_to }}"></div>
+    <div class="col-auto"><button class="btn btn-outline-primary">Filtrar</button></div>
+  </div></form>
+  <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Movimiento</th><th>Tipo</th><th>Estado</th><th>Referencia</th><th>Líneas</th><th>Fecha efectiva</th><th>Actor</th></tr></thead><tbody>
+  {% for item in movements %}<tr><td><a href="{% url 'inventory:movement-detail' item.pk %}">{{ item.display_id }}</a></td><td>{{ item.get_movement_type_display }}</td><td>{{ item.get_status_display }}</td><td>{{ item.reference_number|default:"—" }}</td><td>{{ item.line_count }}</td><td>{{ item.effective_at|default:"—" }}</td><td>{{ item.posted_by|default:item.created_by|default:"—" }}</td></tr>{% empty %}<tr><td colspan="7" class="text-center py-5 text-secondary">No hay movimientos.</td></tr>{% endfor %}
+  </tbody></table></div></div>{% include "includes/pagination.html" %}
+</section>
+{% endblock %}

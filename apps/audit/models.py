@@ -112,3 +112,55 @@ class MasterDataAuditEvent(models.Model):
     @property
     def metadata_display(self) -> str:
         return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+class InventoryAuditEvent(models.Model):
+    class EventType(models.TextChoices):
+        MOVEMENT_CREATED = "MOVEMENT_CREATED", "Movimiento creado"
+        MOVEMENT_UPDATED = "MOVEMENT_UPDATED", "Movimiento actualizado"
+        MOVEMENT_POSTED = "MOVEMENT_POSTED", "Movimiento publicado"
+        MOVEMENT_REVERSED = "MOVEMENT_REVERSED", "Movimiento revertido"
+        POSTING_REJECTED = "POSTING_REJECTED", "Publicación rechazada"
+        REVERSAL_REJECTED = "REVERSAL_REJECTED", "Reversión rechazada"
+
+    created_at = models.DateTimeField("fecha", auto_now_add=True, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="actor",
+        related_name="inventory_audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    event_type = models.CharField("evento", max_length=32, choices=EventType.choices, db_index=True)
+    movement = models.ForeignKey(
+        "inventory.StockMovement",
+        verbose_name="movimiento",
+        related_name="audit_events",
+        on_delete=models.PROTECT,
+    )
+    metadata = models.JSONField("metadatos", default=dict, blank=True)
+    objects = ImmutableAuditQuerySet.as_manager()
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        verbose_name = "evento de auditoría de inventario"
+        verbose_name_plural = "eventos de auditoría de inventario"
+        indexes = [
+            models.Index(fields=("movement", "event_type"), name="audit_inventory_mov_event_idx")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_event_type_display()} · {self.movement.display_id}"
+
+    def save(self, *args, **kwargs) -> None:
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("Los eventos de auditoría son inmutables.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Los eventos de auditoría son inmutables.")
+
+    @property
+    def metadata_display(self) -> str:
+        return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)

@@ -5,9 +5,9 @@ reservas, preparación y despacho para una empresa distribuidora de equipos
 médicos, reactivos, repuestos y consumibles.
 
 CORE ERP dispone de una base técnica con Django 5.2 y PostgreSQL 16,
-autenticación, roles, auditoría de seguridad y los datos maestros de productos,
-clientes y almacenes. Todavía no implementa inventario, lotes, series,
-solicitudes, reservas, picking, despacho ni procesos financieros.
+autenticación, roles, datos maestros y un motor básico de inventario con
+movimientos, saldos y kardex. Todavía no implementa lotes, series, solicitudes,
+reservas, picking, despacho ni procesos financieros.
 
 ## Alcance funcional
 
@@ -226,6 +226,7 @@ apps/
   catalog/             Categorías, marcas, unidades y productos
   customers/           Clientes, contactos y direcciones
   warehouses/          Almacenes y ubicaciones
+  inventory/           Movimientos, saldos y kardex
 config/
   settings/            Configuración base y por ambiente
 requirements/          Dependencias de ejecución y desarrollo
@@ -286,8 +287,8 @@ cambios sin commit para revisión humana.
 
 ## Funcionalidades fuera de esta versión
 
-- Inventario y movimientos de stock
-- Stock, movimientos, lotes y números de serie
+- Lotes, números de serie y estados de calidad
+- Reservas y restricciones de acceso por almacén
 - Solicitudes, reservas, picking y despacho
 - Contabilidad, finanzas y facturación electrónica
 - Integración con SUNAT
@@ -420,6 +421,90 @@ función; operadores comerciales administran clientes; jefes de almacén
 administran catálogo y almacenes; Calidad consulta; Auditor solo consulta y
 accede a la auditoría.
 
-No existen todavía stock físico, disponible, reservado o bloqueado; tampoco
-movimientos, lotes, series, costos, precios, pedidos ni restricciones de acceso
-por almacén.
+El stock físico y disponible se deriva ahora de movimientos publicados. Todavía
+no existen lotes, series, reservas, costos, precios, pedidos ni restricciones de
+acceso por almacén.
+
+## Motor básico de inventario — Ejecución 04
+
+La Ejecución 04 incorpora `apps.inventory`. Todo cambio físico se origina en un
+`StockMovement` publicado. Los borradores son editables y no alteran existencias;
+los movimientos publicados, sus líneas y el kardex son inmutables.
+
+### Tipos y estados
+
+Los tipos soportados son ingreso (`RECEIPT`), transferencia (`TRANSFER`), salida
+(`ISSUE`), ajuste positivo y negativo (`ADJUSTMENT_IN`, `ADJUSTMENT_OUT`) y la
+reversión automática (`REVERSAL`). Un movimiento pasa de `DRAFT` a `POSTED`. El
+original pasa a `REVERSED` cuando una reversión se publica correctamente.
+
+Una publicación repetida es idempotente: no vuelve a afectar saldos ni duplica
+entradas. Las correcciones se realizan revirtiendo el movimiento o publicando uno
+nuevo; nunca editando el historial.
+
+### Existencias y kardex
+
+La fórmula vigente es:
+
+```text
+disponible = físico - reservado - bloqueado
+```
+
+`StockBalance` es la proyección actual y rápida por producto, almacén y ubicación.
+`StockLedgerEntry` es el libro histórico y la fuente verificable de verdad. En
+esta ejecución reservado y bloqueado permanecen en cero y son campos internos no
+editables. Las reservas llegarán en la Ejecución 07 y los bloqueos de calidad en
+la Ejecución 05.
+
+### Operación
+
+1. Abre `/inventory/movements/new/` y selecciona el tipo.
+2. Registra una o más líneas con cantidad positiva.
+3. En ingresos indica destino; en salidas, origen; en transferencias, ambos.
+4. Guarda el borrador y revisa su detalle.
+5. Publica mediante el botón POST. Toda la operación se confirma o revierte como
+   una sola transacción.
+
+Los ajustes requieren motivo y permiso de Jefe de almacén o Administrador. Para
+corregir un publicado, registra el motivo en su detalle y crea una reversión. La
+reversión puede rechazarse si sus deltas dejarían stock negativo.
+
+Solo productos activos con `tracking_mode=NONE` pueden publicarse. Los productos
+`BATCH` y `SERIAL` permanecen bloqueados hasta que la Ejecución 05 proporcione su
+trazabilidad; no se cambia automáticamente su configuración.
+
+### Permisos
+
+- Administrador: todas las acciones.
+- Operador de almacén: consulta, borradores, ingresos, transferencias, salidas y
+  kardex; sin ajustes ni reversiones.
+- Jefe de almacén: todas las operaciones y auditoría.
+- Asesor y Operador comercial: consulta de stock disponible.
+- Calidad: consulta de stock y kardex.
+- Auditor: consulta de stock, kardex y auditoría, sin mutación.
+
+No existen todavía restricciones por almacén; se incorporarán posteriormente.
+
+### Rutas y verificación
+
+- Resumen: `/inventory/`
+- Existencias: `/inventory/stock/`
+- Movimientos: `/inventory/movements/`
+- Kardex: `/inventory/ledger/`
+- Auditoría: `/audit/inventory/`
+
+Verifica la coherencia sin modificar datos:
+
+```powershell
+docker compose exec web python manage.py verify_inventory_integrity
+docker compose exec web python manage.py verify_inventory_integrity --product CODIGO
+```
+
+La publicación utiliza `transaction.atomic`, locks de producto y balance en orden
+determinista y `select_for_update`. Dos operaciones concurrentes no pueden
+consumir las mismas últimas unidades ni crear balances duplicados.
+
+Si una publicación informa stock insuficiente, consulta existencias y kardex; no
+modifiques `StockBalance`. Si el comando de integridad detecta diferencias,
+detén la operación y revisa movimientos y ledger. Esta fase no incluye costos,
+valoración, compras, facturación ni contabilidad.

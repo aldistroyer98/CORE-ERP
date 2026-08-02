@@ -50,3 +50,25 @@ class MasterDataAuditFilterForm(forms.Form):
             field.widget.attrs["class"] = (
                 "form-select" if isinstance(field.widget, forms.Select) else "form-control"
             )
+
+
+class InventoryAuditFilterForm(forms.Form):
+    event_type = forms.ChoiceField(label="Evento", required=False, choices=())
+    actor = forms.CharField(label="Actor", required=False, max_length=150)
+    movement = forms.CharField(label="Movimiento", required=False, max_length=30)
+    date_from = forms.DateField(
+        label="Desde", required=False, widget=forms.DateInput(attrs={"type": "date"})
+    )
+    date_to = forms.DateField(
+        label="Hasta", required=False, widget=forms.DateInput(attrs={"type": "date"})
+    )
+
+    def __init__(self, *args, **kwargs) -> None:
+        from .models import InventoryAuditEvent
+
+        super().__init__(*args, **kwargs)
+        self.fields["event_type"].choices = (("", "Todos"), *InventoryAuditEvent.EventType.choices)
+        for field in self.fields.values():
+            field.widget.attrs["class"] = (
+                "form-select" if isinstance(field.widget, forms.Select) else "form-control"
+            )

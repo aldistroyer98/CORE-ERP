@@ -120,3 +120,28 @@ def record_master_data_event(
     except Exception:
         logger.warning("No se pudo registrar un evento de auditoría de datos maestros.")
         return None
+
+
+def record_inventory_event(
+    event_type: str,
+    *,
+    movement,
+    actor=None,
+    metadata: Mapping[str, Any] | None = None,
+):
+    """Persist a sanitized inventory action without duplicating ledger content."""
+    from .models import InventoryAuditEvent
+
+    user_model = get_user_model()
+    safe_actor = actor if isinstance(actor, user_model) and actor.pk else None
+    try:
+        with transaction.atomic():
+            return InventoryAuditEvent.objects.create(
+                event_type=event_type,
+                actor=safe_actor,
+                movement=movement,
+                metadata=sanitize_metadata(metadata),
+            )
+    except Exception:
+        logger.warning("No se pudo registrar un evento de auditoría de inventario.")
+        return None
