@@ -61,17 +61,21 @@ class Command(BaseCommand):
             reservations = reservations.filter(lines__allocations__warehouse=warehouse).distinct()
 
         errors: list[str] = []
-        active_allocations = allocations.filter(status=StockReservationAllocation.Status.ACTIVE)
-        allocated_by_balance = {
-            row["stock_balance_id"]: row["total"]
-            for row in active_allocations.values("stock_balance_id").annotate(total=Sum("quantity"))
-        }
+        active_allocations = allocations.filter(
+            status__in=StockReservationAllocation.ACTIVE_STATUSES
+        )
+        allocation_rows = list(
+            allocations.with_consumed_quantity().select_related("reservation_line", "stock_balance")
+        )
+        allocated_by_balance = defaultdict(lambda: Decimal("0"))
+        for allocation in allocation_rows:
+            allocated_by_balance[allocation.stock_balance_id] += allocation.active_quantity
         ledger_by_balance = {
             row["stock_balance_id"]: row["total"]
             for row in ledger.values("stock_balance_id").annotate(total=Sum("quantity_delta"))
         }
         for balance in balances:
-            allocated = allocated_by_balance.get(balance.pk, Decimal("0"))
+            allocated = allocated_by_balance[balance.pk]
             ledger_total = ledger_by_balance.get(balance.pk, Decimal("0"))
             if balance.reserved_quantity != allocated:
                 errors.append(
@@ -106,7 +110,7 @@ class Command(BaseCommand):
             errors.append("Existen series con más de una asignación activa.")
 
         invalid_dimensions = 0
-        for allocation in allocations.select_related("stock_balance"):
+        for allocation in allocation_rows:
             balance = allocation.stock_balance
             if (
                 allocation.product_id,
@@ -153,41 +157,80 @@ class Command(BaseCommand):
             errors.append(f"Asignaciones seriales inválidas: {invalid_serials}.")
 
         ledger_totals = defaultdict(lambda: Decimal("0"))
+        consumed_ledger_totals = defaultdict(lambda: Decimal("0"))
+        reserved_event_counts = defaultdict(int)
         for entry in ledger:
             ledger_totals[entry.allocation_id] += entry.quantity_delta
             if entry.event_type == ReservationLedgerEntry.EventType.RESERVED:
+                reserved_event_counts[entry.allocation_id] += 1
                 if entry.quantity_delta <= 0:
                     errors.append(f"Entrada {entry.pk}: delta de reserva no positivo.")
-            elif entry.quantity_delta >= 0:
-                errors.append(f"Entrada {entry.pk}: delta de liberación no negativo.")
-        for allocation in allocations:
-            expected = (
-                allocation.quantity
-                if allocation.status == allocation.Status.ACTIVE
-                else Decimal("0")
-            )
-            if ledger_totals[allocation.pk] != expected:
+            else:
+                if entry.quantity_delta >= 0:
+                    errors.append(f"Entrada {entry.pk}: delta de salida no negativo.")
+                if entry.event_type == ReservationLedgerEntry.EventType.CONSUMED:
+                    consumed_ledger_totals[entry.allocation_id] += abs(entry.quantity_delta)
+        for allocation in allocation_rows:
+            if reserved_event_counts[allocation.pk] != 1:
+                errors.append(
+                    f"Asignación {allocation.pk}: debe tener una entrada RESERVED exacta."
+                )
+            if consumed_ledger_totals[allocation.pk] != allocation.consumed_quantity:
+                errors.append(f"Asignación {allocation.pk}: consumo y libro no coinciden.")
+            if ledger_totals[allocation.pk] != allocation.active_quantity:
                 errors.append(f"Asignación {allocation.pk}: libro incoherente.")
 
-        for reservation in reservations.prefetch_related("lines__allocations"):
+        for reservation in reservations.prefetch_related("lines"):
             active = reservation.status in StockReservation.ACTIVE_STATUSES
             if (
                 active
                 and reservation.commercial_request.status != CommercialRequest.Status.APPROVED
             ):
                 errors.append(f"{reservation.reservation_number}: solicitud no aprobada.")
-            shortages = [line.shortage_quantity for line in reservation.lines.all()]
+            reservation_allocations = [
+                item
+                for item in allocation_rows
+                if item.reservation_line.reservation_id == reservation.pk
+            ]
+            active_quantity = sum(
+                (item.active_quantity for item in reservation_allocations), Decimal("0")
+            )
+            consumed_quantity = sum(
+                (item.consumed_quantity for item in reservation_allocations), Decimal("0")
+            )
+            line_quantities = defaultdict(lambda: [Decimal("0"), Decimal("0")])
+            for item in reservation_allocations:
+                line_quantities[item.reservation_line_id][0] += item.active_quantity
+                line_quantities[item.reservation_line_id][1] += item.consumed_quantity
+            shortages = [
+                max(
+                    line.requested_quantity_snapshot
+                    - line_quantities[line.pk][0]
+                    - line_quantities[line.pk][1],
+                    Decimal("0"),
+                )
+                for line in reservation.lines.all()
+            ]
             has_shortage = any(value > 0 for value in shortages)
-            if reservation.status == StockReservation.Status.RESERVED and has_shortage:
-                errors.append(f"{reservation.reservation_number}: reservada con faltante.")
-            if (
-                reservation.status == StockReservation.Status.PARTIALLY_RESERVED
-                and not has_shortage
+            if reservation.status == StockReservation.Status.RESERVED and (
+                has_shortage or consumed_quantity > 0
             ):
-                errors.append(f"{reservation.reservation_number}: parcial sin faltante.")
+                errors.append(f"{reservation.reservation_number}: estado reservado incoherente.")
+            if reservation.status == StockReservation.Status.PARTIALLY_RESERVED and (
+                not has_shortage or consumed_quantity > 0
+            ):
+                errors.append(f"{reservation.reservation_number}: reserva parcial incoherente.")
+            if reservation.status == StockReservation.Status.PARTIALLY_CONSUMED and (
+                consumed_quantity <= 0 or (active_quantity <= 0 and not has_shortage)
+            ):
+                errors.append(f"{reservation.reservation_number}: consumo parcial incoherente.")
+            if reservation.status == StockReservation.Status.CONSUMED and (
+                consumed_quantity <= 0 or active_quantity > 0 or has_shortage
+            ):
+                errors.append(f"{reservation.reservation_number}: consumo total incoherente.")
             if reservation.status in StockReservation.TERMINAL_STATUSES:
                 if reservation.lines.filter(
-                    allocations__status=StockReservationAllocation.Status.ACTIVE
+                    allocations__status__in=StockReservationAllocation.ACTIVE_STATUSES
                 ).exists():
                     errors.append(
                         f"{reservation.reservation_number}: terminal con asignaciones activas."

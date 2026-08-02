@@ -10,6 +10,8 @@ from apps.audit.services import record_traceability_event
 from apps.catalog.models import Product
 from apps.inventory.models import StockBalance, StockMovement, StockMovementLine
 from apps.inventory.services import post_quality_change_movement, reverse_quality_movement
+from apps.warehouses.models import WarehouseUserAccess
+from apps.warehouses.policies import require_warehouse_access
 
 from .models import Batch, QualityInspection, SerialNumber
 
@@ -115,6 +117,12 @@ def save_quality_inspection_draft(*, form, actor) -> QualityInspection:
             raise ValidationError("Las inspecciones publicadas no pueden editarse.")
         for field in form._meta.fields:
             setattr(inspection, field, form.cleaned_data[field])
+    require_warehouse_access(
+        actor,
+        inspection.warehouse,
+        WarehouseUserAccess.AccessLevel.OPERATE,
+        lock=True,
+    )
     inspection.updated_by = actor
     inspection.full_clean()
     inspection.save()
@@ -160,6 +168,12 @@ def post_quality_inspection(inspection: QualityInspection | int, actor) -> Quali
         with transaction.atomic():
             _require_active_actor(actor, "traceability.post_quality_inspection")
             locked = QualityInspection.objects.select_for_update().get(pk=inspection_id)
+            require_warehouse_access(
+                actor,
+                locked.warehouse,
+                WarehouseUserAccess.AccessLevel.OPERATE,
+                lock=True,
+            )
             if locked.status == QualityInspection.Status.POSTED:
                 return QualityPostingResult(locked, locked.generated_movement, True)
             if locked.status == QualityInspection.Status.REVERSED:
@@ -259,6 +273,12 @@ def reverse_quality_inspection(
     with transaction.atomic():
         _require_active_actor(actor, "traceability.reverse_quality_inspection")
         locked = QualityInspection.objects.select_for_update().get(pk=inspection_id)
+        require_warehouse_access(
+            actor,
+            locked.warehouse,
+            WarehouseUserAccess.AccessLevel.OPERATE,
+            lock=True,
+        )
         if locked.status == QualityInspection.Status.REVERSED:
             raise ValidationError("La inspección ya fue revertida.")
         if locked.status != QualityInspection.Status.POSTED or not locked.generated_movement_id:
@@ -302,7 +322,15 @@ class FefoSuggestion:
     missing_quantity: Decimal
 
 
-def suggest_fefo_allocation(*, product, quantity, warehouse, location=None) -> FefoSuggestion:
+def suggest_fefo_allocation(
+    *, product, quantity, warehouse, location=None, actor=None
+) -> FefoSuggestion:
+    if actor is not None:
+        require_warehouse_access(
+            actor,
+            warehouse,
+            WarehouseUserAccess.AccessLevel.VIEW,
+        )
     if not product or product.tracking_mode != Product.TrackingMode.BATCH:
         raise ValidationError("FEFO requiere un producto controlado por lote.")
     quantity = Decimal(quantity)

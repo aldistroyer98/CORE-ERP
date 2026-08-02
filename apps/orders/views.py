@@ -121,6 +121,7 @@ class CommercialRequestDetailView(BusinessPermissionRequiredMixin, DetailView):
             "lines__product__stock_uom",
             "status_history__actor",
             "stock_reservations__lines__allocations__warehouse",
+            "fulfillment_orders",
         )
 
     def get_context_data(self, **kwargs) -> dict:
@@ -135,6 +136,11 @@ class CommercialRequestDetailView(BusinessPermissionRequiredMixin, DetailView):
         reservation_history = list(instance.stock_reservations.all())
         active_reservation = next(
             (item for item in reservation_history if item.status in item.ACTIVE_STATUSES), None
+        )
+        fulfillment_history = list(instance.fulfillment_orders.all())
+        active_fulfillment = next(
+            (item for item in fulfillment_history if item.status not in item.TERMINAL_STATUSES),
+            None,
         )
         context.update(
             {
@@ -203,6 +209,8 @@ class CommercialRequestDetailView(BusinessPermissionRequiredMixin, DetailView):
                 ),
                 "reservation_history": reservation_history,
                 "active_reservation": active_reservation,
+                "fulfillment_history": fulfillment_history,
+                "active_fulfillment": active_fulfillment,
             }
         )
         return context

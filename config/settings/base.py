@@ -68,6 +68,8 @@ INSTALLED_APPS = [
     "apps.inventory.apps.InventoryConfig",
     "apps.orders.apps.OrdersConfig",
     "apps.reservations.apps.ReservationsConfig",
+    "apps.fulfillment.apps.FulfillmentConfig",
+    "apps.shipping.apps.ShippingConfig",
 ]
 
 MIDDLEWARE = [
@@ -138,11 +140,19 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "users.User"
 RESERVATION_DEFAULT_TTL_HOURS = get_int_env(
     "RESERVATION_DEFAULT_TTL_HOURS", default=24, minimum=1, maximum=720
+)
+PICKING_REQUIRES_SEPARATE_VERIFIER = get_bool_env(
+    "PICKING_REQUIRES_SEPARATE_VERIFIER", default=True
+)
+DELIVERY_EVIDENCE_MAX_SIZE_MB = get_int_env(
+    "DELIVERY_EVIDENCE_MAX_SIZE_MB", default=10, minimum=1, maximum=50
 )
 
 LOGIN_URL = "/accounts/login/"

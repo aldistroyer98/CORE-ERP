@@ -82,9 +82,9 @@ estructura de almacenes y ubicaciones.
 
 ## Fase 3 — Motor de inventario
 
-**Estado:** motor básico implementado como Ejecución 04 y trazabilidad, calidad,
-vencimientos y FEFO implementados como Ejecución 05. Las reservas y procesos
-comerciales posteriores continúan pendientes.
+**Estado histórico:** motor básico implementado como Ejecución 04 y trazabilidad,
+calidad, vencimientos y FEFO como Ejecución 05. CORE6–CORE8 añadieron solicitudes,
+reservas y despacho sin reemplazar este motor.
 
 ### Funcionalidades
 
@@ -175,6 +175,10 @@ Dos solicitudes simultáneas no pueden reservar las mismas últimas unidades.
 
 ## Fase 6 — Picking y despacho
 
+**Estado implementado:** CORE8 completa esta fase con control por almacén,
+fulfillment, olas, picking, verificación, packing, despacho reservado, entrega,
+evidencia e integridad concurrente.
+
 ### Funcionalidades
 
 - Bandeja de almacén
@@ -191,13 +195,14 @@ Dos solicitudes simultáneas no pueden reservar las mismas últimas unidades.
 
 ### Módulos
 
-- picking
+- fulfillment
 - shipping
 
 ### Criterio de finalización
 
-El despacho confirmado disminuye stock físico, libera reservas y genera
-trazabilidad completa.
+El despacho confirmado disminuye stock físico y reservado por la misma cantidad,
+registra ambos ledgers y el consumo, y genera trazabilidad completa sin alterar
+artificialmente la disponibilidad.
 
 ---
 

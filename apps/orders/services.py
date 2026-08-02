@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from apps.audit.models import CommercialRequestAuditEvent
 from apps.audit.services import record_commercial_request_event, sanitize_metadata
+from apps.inventory.availability import commercially_allocatable_balances
 from apps.inventory.models import StockBalance
 from apps.users.constants import SALES_ADVISOR_ROLE, SALES_OPERATOR_ROLE, SYSTEM_ADMIN_ROLE
 from apps.users.models import User
@@ -555,11 +556,9 @@ def _approval_warning(request: CommercialRequest) -> str:
     product_ids = [line.product_id for line in lines]
     quantities = {line.product_id: line.requested_quantity for line in lines}
     available: dict[int, Decimal] = {}
-    for product_id, quantity in (
-        StockBalance.objects.allocatable()
-        .filter(product_id__in=product_ids, warehouse__is_active=True)
-        .values_list("product_id", "_allocatable_quantity")
-    ):
+    for product_id, quantity in commercially_allocatable_balances(
+        product_ids=product_ids
+    ).values_list("product_id", "_allocatable_quantity"):
         available[product_id] = available.get(product_id, Decimal("0")) + quantity
     shortages = [
         product_id
@@ -667,9 +666,9 @@ def get_commercial_request_availability(*, request_id: int, actor) -> Availabili
     lines = list(request.lines.select_related("product").order_by("line_number"))
     product_ids = [line.product_id for line in lines]
     balances = list(
-        StockBalance.objects.allocatable()
-        .filter(product_id__in=product_ids, warehouse__is_active=True)
-        .select_related("warehouse", "location", "batch", "serial_number", "product")
+        commercially_allocatable_balances(product_ids=product_ids, actor=actor).select_related(
+            "warehouse", "location", "batch", "serial_number", "product"
+        )
     )
     by_product: dict[int, list[StockBalance]] = {}
     for balance in balances:

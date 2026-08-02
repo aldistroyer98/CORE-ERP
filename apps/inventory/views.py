@@ -11,11 +11,21 @@ from django.views.generic import DetailView, ListView, TemplateView
 from apps.catalog.models import Product
 from apps.common.mixins import BusinessPermissionRequiredMixin
 from apps.traceability.models import Batch, QualityStatus, SerialNumber
-from apps.warehouses.models import Warehouse, WarehouseLocation
+from apps.warehouses.models import WarehouseLocation
+from apps.warehouses.policies import visible_warehouses
 
 from .forms import ReverseMovementForm, StockMovementForm, StockMovementLineFormSetFactory
 from .models import StockBalance, StockLedgerEntry, StockMovement
 from .services import post_stock_movement, reverse_stock_movement, save_stock_movement_draft
+
+
+def _visible_movements(user):
+    warehouse_scope = visible_warehouses(user)
+    return StockMovement.objects.filter(
+        Q(lines__source_warehouse__in=warehouse_scope)
+        | Q(lines__destination_warehouse__in=warehouse_scope)
+        | Q(lines__isnull=True, status=StockMovement.Status.DRAFT, created_by=user)
+    ).distinct()
 
 
 class InventoryDashboardView(BusinessPermissionRequiredMixin, TemplateView):
@@ -24,15 +34,15 @@ class InventoryDashboardView(BusinessPermissionRequiredMixin, TemplateView):
 
     def get_context_data(self, **kwargs) -> dict:
         context = super().get_context_data(**kwargs)
+        warehouse_scope = visible_warehouses(self.request.user)
+        movements = _visible_movements(self.request.user)
         context.update(
             {
-                "positive_balance_count": StockBalance.objects.with_stock().count(),
-                "draft_count": StockMovement.objects.filter(
-                    status=StockMovement.Status.DRAFT
-                ).count(),
-                "posted_count": StockMovement.objects.filter(
-                    status=StockMovement.Status.POSTED
-                ).count(),
+                "positive_balance_count": StockBalance.objects.with_stock()
+                .filter(warehouse__in=warehouse_scope)
+                .count(),
+                "draft_count": movements.filter(status=StockMovement.Status.DRAFT).count(),
+                "posted_count": movements.filter(status=StockMovement.Status.POSTED).count(),
             }
         )
         return context
@@ -46,8 +56,10 @@ class StockListView(BusinessPermissionRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
-        queryset = StockBalance.objects.with_available().select_related(
-            "product", "warehouse", "location", "batch", "serial_number"
+        queryset = (
+            StockBalance.objects.with_available()
+            .select_related("product", "warehouse", "location", "batch", "serial_number")
+            .filter(warehouse__in=visible_warehouses(self.request.user))
         )
         search = self.request.GET.get("q", "").strip()
         if search:
@@ -91,10 +103,12 @@ class StockListView(BusinessPermissionRequiredMixin, ListView):
         params.pop("page", None)
         context.update(
             {
-                "warehouses": Warehouse.objects.filter(is_active=True).order_by("code"),
-                "locations": WarehouseLocation.objects.filter(is_active=True).order_by(
-                    "warehouse__code", "code"
-                ),
+                "warehouses": visible_warehouses(self.request.user)
+                .filter(is_active=True)
+                .order_by("code"),
+                "locations": WarehouseLocation.objects.filter(
+                    is_active=True, warehouse__in=visible_warehouses(self.request.user)
+                ).order_by("warehouse__code", "code"),
                 "batches": Batch.objects.active().select_related("product").fefo_ordered(),
                 "serials": SerialNumber.objects.active()
                 .select_related("product")
@@ -115,8 +129,10 @@ class MovementListView(BusinessPermissionRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
-        queryset = StockMovement.objects.select_related("created_by", "posted_by").annotate(
-            line_count=Count("lines")
+        queryset = (
+            _visible_movements(self.request.user)
+            .select_related("created_by", "posted_by")
+            .annotate(line_count=Count("lines"))
         )
         search = self.request.GET.get("q", "").strip()
         if search:
@@ -163,7 +179,12 @@ class MovementFormView(BusinessPermissionRequiredMixin, View):
     def _forms(self, data=None):
         movement = self.movement or StockMovement()
         form = StockMovementForm(data, instance=movement, actor=self.request.user)
-        formset = StockMovementLineFormSetFactory(data, instance=movement, prefix="lines")
+        formset = StockMovementLineFormSetFactory(
+            data,
+            instance=movement,
+            prefix="lines",
+            form_kwargs={"actor": self.request.user},
+        )
         return form, formset
 
     def get(self, request, *args, **kwargs) -> HttpResponse:
@@ -207,7 +228,7 @@ class MovementCreateView(MovementFormView):
 
 class MovementUpdateView(MovementFormView):
     def get_movement(self):
-        movement = get_object_or_404(StockMovement, pk=self.kwargs["pk"])
+        movement = get_object_or_404(_visible_movements(self.request.user), pk=self.kwargs["pk"])
         if movement.status != StockMovement.Status.DRAFT:
             raise PermissionDenied("Los movimientos publicados no pueden editarse.")
         return movement
@@ -220,26 +241,30 @@ class MovementDetailView(BusinessPermissionRequiredMixin, DetailView):
     context_object_name = "movement"
 
     def get_queryset(self):
-        return StockMovement.objects.select_related(
-            "created_by",
-            "updated_by",
-            "posted_by",
-            "reversed_by",
-            "reverses",
-            "reversal",
-        ).prefetch_related(
-            "lines__product",
-            "lines__batch",
-            "lines__serial_number",
-            "lines__source_warehouse",
-            "lines__source_location",
-            "lines__destination_warehouse",
-            "lines__destination_location",
-            "ledger_entries__warehouse",
-            "ledger_entries__location",
-            "ledger_entries__batch",
-            "ledger_entries__serial_number",
-            "audit_events__actor",
+        return (
+            _visible_movements(self.request.user)
+            .select_related(
+                "created_by",
+                "updated_by",
+                "posted_by",
+                "reversed_by",
+                "reverses",
+                "reversal",
+            )
+            .prefetch_related(
+                "lines__product",
+                "lines__batch",
+                "lines__serial_number",
+                "lines__source_warehouse",
+                "lines__source_location",
+                "lines__destination_warehouse",
+                "lines__destination_location",
+                "ledger_entries__warehouse",
+                "ledger_entries__location",
+                "ledger_entries__batch",
+                "ledger_entries__serial_number",
+                "audit_events__actor",
+            )
         )
 
     def get_context_data(self, **kwargs) -> dict:
@@ -252,7 +277,7 @@ class MovementPostView(BusinessPermissionRequiredMixin, View):
     permission_required = "inventory.post_stock_movement"
 
     def post(self, request, pk: int) -> HttpResponse:
-        movement = get_object_or_404(StockMovement, pk=pk)
+        movement = get_object_or_404(_visible_movements(request.user), pk=pk)
         try:
             result = post_stock_movement(movement, request.user)
         except ValidationError as exc:
@@ -271,7 +296,7 @@ class MovementReverseView(BusinessPermissionRequiredMixin, View):
     permission_required = "inventory.reverse_stock_movement"
 
     def post(self, request, pk: int) -> HttpResponse:
-        movement = get_object_or_404(StockMovement, pk=pk)
+        movement = get_object_or_404(_visible_movements(request.user), pk=pk)
         form = ReverseMovementForm(request.POST)
         if not form.is_valid():
             messages.error(request, "La reversión requiere un motivo válido.")
@@ -301,7 +326,7 @@ class LedgerListView(BusinessPermissionRequiredMixin, ListView):
             "batch",
             "serial_number",
             "actor",
-        )
+        ).filter(warehouse__in=visible_warehouses(self.request.user))
         for parameter, field in (
             ("product", "product_id"),
             ("warehouse", "warehouse_id"),
@@ -330,10 +355,12 @@ class LedgerListView(BusinessPermissionRequiredMixin, ListView):
         context.update(
             {
                 "products": Product.objects.filter(is_active=True).order_by("code"),
-                "warehouses": Warehouse.objects.filter(is_active=True).order_by("code"),
-                "locations": WarehouseLocation.objects.filter(is_active=True).order_by(
-                    "warehouse__code", "code"
-                ),
+                "warehouses": visible_warehouses(self.request.user)
+                .filter(is_active=True)
+                .order_by("code"),
+                "locations": WarehouseLocation.objects.filter(
+                    is_active=True, warehouse__in=visible_warehouses(self.request.user)
+                ).order_by("warehouse__code", "code"),
                 "batches": Batch.objects.select_related("product").order_by(
                     "product__code", "code"
                 ),

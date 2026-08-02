@@ -77,6 +77,9 @@ def set_user_active(*, actor: User, user_id: int, active: bool, request=None) ->
     user = _locked_user(user_id)
     if not active:
         _ensure_another_active_business_admin(user)
+        from apps.warehouses.services import deactivate_user_warehouse_accesses
+
+        deactivate_user_warehouse_accesses(user=user, actor=actor)
     user.is_active = active
     user.save(update_fields=("is_active", "updated_at"))
     event_type = (

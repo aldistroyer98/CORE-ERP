@@ -19,14 +19,26 @@ from apps.users.constants import (
     WAREHOUSE_MANAGER_ROLE,
     WAREHOUSE_OPERATOR_ROLE,
 )
+from apps.warehouses.models import WarehouseUserAccess
 
 pytestmark = pytest.mark.django_db
 
 
-def role_user(django_user_model, role, username):
+def role_user(django_user_model, role, username, *, warehouse=None, access_level=None):
     call_command("sync_roles", verbosity=0)
     user = django_user_model.objects.create_user(username=username, password="StrongPass!2468")
     user.groups.add(Group.objects.get(name=role))
+    if warehouse is not None:
+        access = WarehouseUserAccess(
+            user=user,
+            warehouse=warehouse,
+            access_level=access_level,
+            created_by=user,
+            updated_by=user,
+        )
+        access.full_clean()
+        access._warehouse_access_service_write = True
+        access.save()
     return user
 
 
@@ -133,7 +145,13 @@ def test_warehouse_operator_creates_identities_and_draft_but_cannot_post(
     serial_product,
     inventory_warehouse,
 ):
-    operator = role_user(django_user_model, WAREHOUSE_OPERATOR_ROLE, "warehouse-trace")
+    operator = role_user(
+        django_user_model,
+        WAREHOUSE_OPERATOR_ROLE,
+        "warehouse-trace",
+        warehouse=inventory_warehouse,
+        access_level=WarehouseUserAccess.AccessLevel.OPERATE,
+    )
     client.force_login(operator)
     response = client.post(reverse("traceability:batch-create"), batch_payload(batch_product))
     batch = Batch.objects.get(code="WEB-LOT")
@@ -188,7 +206,13 @@ def test_manager_and_quality_publish_while_auditor_is_read_only(
         quantity=1,
         reason="Conforme",
     )
-    manager = role_user(django_user_model, WAREHOUSE_MANAGER_ROLE, "manager-trace")
+    manager = role_user(
+        django_user_model,
+        WAREHOUSE_MANAGER_ROLE,
+        "manager-trace",
+        warehouse=inventory_warehouse,
+        access_level=WarehouseUserAccess.AccessLevel.MANAGE,
+    )
     client.force_login(manager)
     assert (
         client.get(reverse("traceability:inspection-post", args=(inspection.pk,))).status_code
@@ -210,7 +234,13 @@ def test_manager_and_quality_publish_while_auditor_is_read_only(
     inspection.refresh_from_db()
     assert inspection.status == QualityInspection.Status.REVERSED
 
-    quality = role_user(django_user_model, QUALITY_ROLE, "quality-trace")
+    quality = role_user(
+        django_user_model,
+        QUALITY_ROLE,
+        "quality-trace",
+        warehouse=inventory_warehouse,
+        access_level=WarehouseUserAccess.AccessLevel.OPERATE,
+    )
     client.force_login(quality)
     assert client.get(reverse("traceability:inspection-list")).status_code == 200
     assert client.get(reverse("audit:traceability-list")).status_code == 200

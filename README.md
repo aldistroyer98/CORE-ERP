@@ -7,8 +7,9 @@ médicos, reactivos, repuestos y consumibles.
 CORE ERP dispone de una base técnica con Django 5.2 y PostgreSQL 16,
 autenticación, roles, datos maestros y un motor transaccional de inventario con
 movimientos, lotes, series, calidad, vencimientos, saldos, FEFO, kardex,
-solicitudes comerciales y reservas transaccionales. Todavía no implementa
-picking, despacho ni procesos financieros.
+solicitudes comerciales, reservas transaccionales, acceso por almacén,
+fulfillment, picking, embalaje, despacho reservado, entrega y cierre. Los
+procesos financieros permanecen fuera del alcance.
 
 ## Alcance funcional
 
@@ -230,7 +231,9 @@ apps/
   inventory/           Movimientos, saldos y kardex
   traceability/        Lotes, series, inspecciones, vencimientos y FEFO
   orders/              Solicitudes comerciales y workflow de aprobación
-  reservations/        Reservas, asignaciones exactas y libro lógico
+  reservations/        Reservas, asignaciones exactas, consumo y libro lógico
+  fulfillment/         Liberación, olas, picking, verificación y packing
+  shipping/            Shipments, despacho reservado, entrega y evidencia
 config/
   settings/            Configuración base y por ambiente
 requirements/          Dependencias de ejecución y desarrollo
@@ -291,8 +294,6 @@ cambios sin commit para revisión humana.
 
 ## Funcionalidades fuera de esta versión
 
-- Restricciones de acceso de usuarios por almacén específico
-- Picking, embalaje y despacho
 - Contabilidad, finanzas y facturación electrónica
 - Integración con SUNAT
 - Recursos humanos y aplicaciones móviles nativas
@@ -362,8 +363,9 @@ se registran sin contraseñas, hashes, cookies, tokens ni secretos. La auditorí
 es de solo lectura. El rate limiting de intentos de login queda pendiente y debe
 resolverse antes de exponer el sistema directamente a Internet.
 
-Todavía no existen restricciones de visibilidad por almacén. Tampoco se han
-implementado inventario, solicitudes, reservas ni operaciones financieras.
+En el alcance histórico de CORE2 todavía no existían restricciones por almacén,
+inventario, solicitudes ni reservas. El estado actual incorpora esos controles
+hasta CORE8; las operaciones financieras continúan excluidas.
 
 Si un usuario con contraseña temporal queda en un bucle, verifica que
 `MustChangePasswordMiddleware` esté activo y accede directamente a
@@ -486,7 +488,8 @@ automáticamente según el tipo de producto.
 - Calidad: consulta de stock y kardex.
 - Auditor: consulta de stock, kardex y auditoría, sin mutación.
 
-No existen todavía restricciones por almacén; se incorporarán posteriormente.
+Esta descripción conserva el alcance histórico de CORE4. Desde CORE8, la
+consulta y la operación física se limitan mediante `WarehouseUserAccess`.
 
 ### Rutas y verificación
 
@@ -719,6 +722,65 @@ almacén además libera, procesa vencimientos y consulta auditoría; Calidad y
 Auditor consultan sin modificar; Administrador dispone de todas las capacidades.
 La autorización se aplica también en servicios y QuerySets, no solo en botones.
 
-CORE8 implementará picking, consumo especializado de reserva y despacho. CORE7
-no contiene selección manual de cantidades, costos, precios, facturación,
-contabilidad, finanzas ni SUNAT.
+CORE7 no contenía picking ni consumo. CORE8 los incorpora sin cambiar la regla
+histórica: reservar no mueve stock y solo el despacho especializado consume a la
+vez físico y reservado. Costos, precios, facturación, contabilidad, finanzas y
+SUNAT permanecen fuera de alcance.
+
+## Fulfillment, picking y despacho — Ejecución 08
+
+CORE8 incorpora `apps.fulfillment` y `apps.shipping`. `WarehouseUserAccess`
+limita cada consulta y operación a almacenes con nivel `VIEW`, `OPERATE` o
+`MANAGE`; Administrador y Auditor conservan únicamente las excepciones globales
+definidas por rol. Las ventas consultan información agregada, pero no obtienen
+capacidad física por esa excepción.
+
+La disponibilidad comercial y la asignación de reservas usan una sola política:
+producto, almacén, ubicación e identidad activos; calidad `RELEASED`; lote
+vigente; almacén reservable y no clasificado como cuarentena, observados,
+vencidos, devoluciones o tránsito. Esto evita que la pantalla comercial y el
+motor de reservas discrepen.
+
+El flujo operativo es:
+
+```text
+solicitud APPROVED + reserva activa
+→ liberación a almacén
+→ una PickingList por almacén y olas posteriores para top-up
+→ picking y verificación separada
+→ Package y PackageItem
+→ Shipment READY
+→ despacho atómico
+→ entrega
+→ cierre
+```
+
+Liberar, recoger, verificar, embalar y preparar no modifican inventario ni
+reserva. `dispatch_shipment` es la única API que publica una salida reservada:
+reduce `physical_quantity` y `reserved_quantity` por la misma cantidad, crea
+`StockMovement ISSUE`, kardex físico, `ReservationConsumption` y
+`ReservationLedgerEntry CONSUMED` dentro de una sola transacción. Los parciales
+conservan el remanente activo; top-up calcula cobertura como consumido más
+reservado activo y no vuelve a reservar lo ya despachado.
+
+Rutas principales:
+
+- fulfillment y pendientes: `/fulfillment/`, `/fulfillment/pending/`;
+- picking y tareas propias: `/picking/`, `/picking/mine/`;
+- packing y paquetes: `/packing/<id>/`, `/packages/<id>/`;
+- shipments: `/shipping/`, `/shipping/<id>/`;
+- acceso por almacén: `/warehouses/<id>/access/`, `/users/<id>/warehouses/`;
+- auditoría inmutable: `/audit/fulfillment/`.
+
+La evidencia admite PDF, JPEG o PNG con límite configurable, validación de
+extensión, MIME, firma binaria y nombre seguro. El antivirus externo y el
+almacenamiento cloud son requisitos de producción pendientes, no implementaciones
+parciales de CORE8.
+
+Verificación operativa:
+
+```powershell
+docker compose exec web python manage.py verify_fulfillment_integrity
+docker compose exec web python manage.py verify_fulfillment_integrity --warehouse CODIGO
+docker compose exec web python manage.py verify_fulfillment_integrity --shipment 1
+```

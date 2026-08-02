@@ -8,6 +8,19 @@ from apps.common.models import ActivatableModel, ActorTrackedModel, TimeStampedM
 from apps.common.normalization import normalize_code, normalize_spaces
 
 
+class ProtectedWarehouseAccessQuerySet(models.QuerySet):
+    """Keep warehouse access changes behind the audited service layer."""
+
+    def update(self, **kwargs):
+        raise ValidationError("Los accesos por almacén solo pueden cambiar mediante servicios.")
+
+    def delete(self):
+        raise ValidationError("Los accesos por almacén no pueden eliminarse.")
+
+    def service_update(self, **kwargs):
+        return super().update(**kwargs)
+
+
 class Warehouse(ActivatableModel, ActorTrackedModel, TimeStampedModel):
     class WarehouseKind(models.TextChoices):
         GENERAL = "GENERAL", "General"
@@ -151,3 +164,88 @@ class WarehouseLocation(ActivatableModel, ActorTrackedModel, TimeStampedModel):
         self.shelf = normalize_spaces(self.shelf)
         self.bin = normalize_spaces(self.bin)
         super().save(*args, **kwargs)
+
+
+class WarehouseUserAccess(ActivatableModel, ActorTrackedModel, TimeStampedModel):
+    class AccessLevel(models.TextChoices):
+        VIEW = "VIEW", "Consulta"
+        OPERATE = "OPERATE", "Operación"
+        MANAGE = "MANAGE", "Gestión"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="usuario",
+        related_name="warehouse_accesses",
+        on_delete=models.PROTECT,
+    )
+    warehouse = models.ForeignKey(
+        Warehouse,
+        verbose_name="almacén",
+        related_name="user_accesses",
+        on_delete=models.PROTECT,
+    )
+    access_level = models.CharField(
+        "nivel de acceso",
+        max_length=12,
+        choices=AccessLevel.choices,
+        db_index=True,
+    )
+    version = models.PositiveIntegerField("versión", default=1)
+    objects = ProtectedWarehouseAccessQuerySet.as_manager()
+
+    class Meta:
+        ordering = ("warehouse__code", "user__username")
+        verbose_name = "acceso de usuario a almacén"
+        verbose_name_plural = "accesos de usuarios a almacenes"
+        permissions = [
+            ("manage_warehouse_access", "Puede gestionar accesos por almacén"),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "warehouse"),
+                name="warehouses_access_user_warehouse_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(access_level__in=("VIEW", "OPERATE", "MANAGE")),
+                name="warehouses_access_level_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(version__gte=1),
+                name="warehouses_access_version_positive",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=("user", "is_active", "access_level"),
+                name="wh_access_user_state_idx",
+            ),
+            models.Index(
+                fields=("warehouse", "is_active", "access_level"),
+                name="wh_access_wh_state_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user} · {self.warehouse.code} · {self.get_access_level_display()}"
+
+    def clean(self) -> None:
+        super().clean()
+        errors = {}
+        must_validate_principals = self._state.adding or self.is_active
+        if must_validate_principals and self.user_id and not self.user.is_active:
+            errors["user"] = "El usuario debe estar activo para crear o activar el acceso."
+        if must_validate_principals and self.warehouse_id and not self.warehouse.is_active:
+            errors["warehouse"] = "El almacén debe estar activo para crear o activar el acceso."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs) -> None:
+        if not getattr(self, "_warehouse_access_service_write", False):
+            raise ValidationError("Los accesos por almacén solo pueden cambiar mediante servicios.")
+        try:
+            super().save(*args, **kwargs)
+        finally:
+            del self._warehouse_access_service_write
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Los accesos por almacén no pueden eliminarse.")

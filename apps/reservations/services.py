@@ -5,17 +5,19 @@ from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, transaction
-from django.db.models import F, Sum
+from django.db import IntegrityError, connection, transaction
+from django.db.models import F
+from django.db.transaction import TransactionManagementError
 from django.utils import timezone
 
 from apps.audit.models import ReservationAuditEvent
 from apps.audit.services import record_reservation_event
 from apps.catalog.models import Product
+from apps.inventory.availability import commercially_allocatable_balances
 from apps.inventory.models import StockBalance
 from apps.orders.models import CommercialRequest
-from apps.traceability.models import Batch, QualityStatus, SerialNumber
-from apps.warehouses.models import Warehouse
+from apps.warehouses.models import Warehouse, WarehouseUserAccess
+from apps.warehouses.policies import require_warehouse_access, visible_warehouses
 
 from .models import (
     ReservationLedgerEntry,
@@ -23,7 +25,7 @@ from .models import (
     StockReservationAllocation,
     StockReservationLine,
 )
-from .policies import ensure_reservation_visible, require_active_permission
+from .policies import ensure_reservation_visible, is_system_admin, require_active_permission
 
 
 class ReservationConcurrencyError(ValidationError):
@@ -93,13 +95,12 @@ class ReservationOperationResult:
     added_quantity: Decimal = Decimal("0")
 
 
-INELIGIBLE_WAREHOUSE_KINDS = {
-    Warehouse.WarehouseKind.QUARANTINE,
-    Warehouse.WarehouseKind.OBSERVED,
-    Warehouse.WarehouseKind.EXPIRED,
-    Warehouse.WarehouseKind.RETURNS,
-    Warehouse.WarehouseKind.IN_TRANSIT,
-}
+@dataclass(frozen=True)
+class ReservationQuantitySummary:
+    requested_quantity: Decimal
+    active_quantity: Decimal
+    consumed_quantity: Decimal
+    shortage_quantity: Decimal
 
 
 def _validate_request(request: CommercialRequest) -> None:
@@ -153,48 +154,41 @@ def _eligible_balances(
     product_ids: list[int],
     preferred_warehouse_id: int | None,
     allow_cross_warehouse: bool,
+    actor,
     lock: bool,
+    minimum_access_level: str | None = None,
 ) -> dict[int, list[StockBalance]]:
-    queryset = (
-        StockBalance.objects.allocatable()
-        .filter(
-            product_id__in=product_ids,
-            product__is_active=True,
-            quality_status=QualityStatus.RELEASED,
-            warehouse__is_active=True,
-            warehouse__allows_commercial_reservations=True,
-            location__isnull=True,
-        )
-        .exclude(warehouse__warehouse_kind__in=INELIGIBLE_WAREHOUSE_KINDS)
-    ) | (
-        StockBalance.objects.allocatable()
-        .filter(
-            product_id__in=product_ids,
-            product__is_active=True,
-            quality_status=QualityStatus.RELEASED,
-            warehouse__is_active=True,
-            warehouse__allows_commercial_reservations=True,
-            location__is_active=True,
-        )
-        .exclude(warehouse__warehouse_kind__in=INELIGIBLE_WAREHOUSE_KINDS)
-    )
-    if not allow_cross_warehouse:
-        queryset = queryset.filter(warehouse_id=preferred_warehouse_id)
-    queryset = queryset.select_related(
-        "product__stock_uom", "warehouse", "location", "batch", "serial_number"
-    ).order_by("pk")
-    if lock:
-        list(
-            Product.objects.select_for_update()
-            .filter(pk__in=sorted(set(product_ids)))
-            .order_by("pk")
-        )
-        identity_rows = list(queryset.values_list("batch_id", "serial_number_id"))
-        batch_ids = sorted({row[0] for row in identity_rows if row[0]})
-        serial_ids = sorted({row[1] for row in identity_rows if row[1]})
-        list(Batch.objects.select_for_update().filter(pk__in=batch_ids).order_by("pk"))
-        list(SerialNumber.objects.select_for_update().filter(pk__in=serial_ids).order_by("pk"))
-        queryset = queryset.select_for_update(of=("self",))
+    accessible_warehouse_ids: list[int] | None = None
+    if minimum_access_level is not None:
+        if actor is None:
+            raise PermissionDenied("El actor debe ser un usuario activo.")
+        if not is_system_admin(actor):
+            accessible_warehouse_ids = list(
+                visible_warehouses(
+                    actor,
+                    minimum_level=minimum_access_level,
+                    lock=lock,
+                )
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
+            if not accessible_warehouse_ids:
+                raise PermissionDenied("No tienes acceso operativo a ningún almacén.")
+            if (
+                preferred_warehouse_id is not None
+                and preferred_warehouse_id not in accessible_warehouse_ids
+            ):
+                raise PermissionDenied("No tienes acceso suficiente al almacén preferido.")
+    if not allow_cross_warehouse and preferred_warehouse_id is not None:
+        warehouse_ids = [preferred_warehouse_id]
+    else:
+        warehouse_ids = accessible_warehouse_ids
+    queryset = commercially_allocatable_balances(
+        product_ids=product_ids,
+        warehouse_ids=warehouse_ids,
+        actor=actor,
+        lock=lock,
+    ).select_related("product__stock_uom", "warehouse", "location", "batch", "serial_number")
     balances = list(queryset)
     grouped: dict[int, list[StockBalance]] = {}
     for balance in balances:
@@ -252,7 +246,9 @@ def _build_preview(
     preferred_warehouse: Warehouse | None,
     allow_cross_warehouse: bool,
     allow_partial: bool,
+    actor,
     lock: bool,
+    minimum_access_level: str | None = None,
 ) -> ReservationPreview:
     _validate_request(commercial_request)
     _validate_preferred_warehouse(preferred_warehouse, allow_cross_warehouse)
@@ -266,7 +262,9 @@ def _build_preview(
         product_ids=[line.product_id for line in lines],
         preferred_warehouse_id=preferred_warehouse.pk if preferred_warehouse else None,
         allow_cross_warehouse=allow_cross_warehouse,
+        actor=actor,
         lock=lock,
+        minimum_access_level=minimum_access_level,
     )
     return ReservationPreview(
         commercial_request_id=commercial_request.pk,
@@ -304,7 +302,9 @@ def preview_stock_reservation(
         preferred_warehouse=preferred,
         allow_cross_warehouse=allow_cross_warehouse,
         allow_partial=allow_partial,
+        actor=actor,
         lock=False,
+        minimum_access_level=None,
     )
     record_reservation_event(
         ReservationAuditEvent.EventType.RESERVATION_PREVIEWED,
@@ -439,7 +439,9 @@ def create_stock_reservation(
                 preferred_warehouse=preferred,
                 allow_cross_warehouse=allow_cross_warehouse,
                 allow_partial=allow_partial,
+                actor=actor,
                 lock=True,
+                minimum_access_level=WarehouseUserAccess.AccessLevel.OPERATE,
             )
             shortages = _shortages(preview)
             if shortages and not allow_partial:
@@ -492,7 +494,9 @@ def create_stock_reservation(
                     product_ids=list({line.product_id for line in preview.lines}),
                     preferred_warehouse_id=preferred.pk if preferred else None,
                     allow_cross_warehouse=allow_cross_warehouse,
+                    actor=actor,
                     lock=True,
+                    minimum_access_level=WarehouseUserAccess.AccessLevel.OPERATE,
                 ).values()
                 for balance in values
             }
@@ -532,6 +536,106 @@ def create_stock_reservation(
         raise
 
 
+def reservation_quantity_summary(reservation: StockReservation) -> ReservationQuantitySummary:
+    lines = list(reservation.lines.all())
+    allocations = list(
+        StockReservationAllocation.objects.filter(reservation_line__reservation=reservation)
+        .with_consumed_quantity()
+        .order_by("pk")
+    )
+    active = sum((allocation.active_quantity for allocation in allocations), Decimal("0"))
+    consumed = sum((allocation.consumed_quantity for allocation in allocations), Decimal("0"))
+    requested = sum((line.requested_quantity_snapshot for line in lines), Decimal("0"))
+    return ReservationQuantitySummary(
+        requested_quantity=requested,
+        active_quantity=active,
+        consumed_quantity=consumed,
+        shortage_quantity=max(requested - active - consumed, Decimal("0")),
+    )
+
+
+def recalculate_stock_reservation_allocation_status(
+    allocation: StockReservationAllocation,
+) -> StockReservationAllocation:
+    """Update an already locked allocation after ReservationConsumption insertion."""
+
+    if not connection.in_atomic_block:
+        raise TransactionManagementError(
+            "El recálculo de asignación requiere una transacción activa."
+        )
+    if allocation.status in {
+        StockReservationAllocation.Status.RELEASED,
+        StockReservationAllocation.Status.CANCELLED,
+        StockReservationAllocation.Status.EXPIRED,
+    }:
+        raise ValidationError("Una asignación terminal no puede consumirse.")
+    if hasattr(allocation, "_consumed_quantity"):
+        del allocation._consumed_quantity
+    consumed = allocation.consumed_quantity
+    if consumed < 0 or consumed > allocation.quantity:
+        raise ValidationError("La cantidad consumida de la asignación es inconsistente.")
+    status = (
+        StockReservationAllocation.Status.CONSUMED
+        if consumed == allocation.quantity
+        else (
+            StockReservationAllocation.Status.PARTIALLY_CONSUMED
+            if consumed > 0
+            else StockReservationAllocation.Status.ACTIVE
+        )
+    )
+    if allocation.status != status:
+        StockReservationAllocation.objects.filter(pk=allocation.pk).service_update(status=status)
+        allocation.refresh_from_db()
+    return allocation
+
+
+def recalculate_stock_reservation_status(
+    *,
+    reservation: StockReservation,
+    actor,
+    has_pending_operations: bool = False,
+) -> StockReservation:
+    """Recalculate lifecycle state after a transactional reservation consumption.
+
+    The caller must already hold the reservation row lock. Fulfillment/shipping
+    supplies ``has_pending_operations`` when physical work still references a
+    completely consumed projection.
+    """
+
+    if not connection.in_atomic_block:
+        raise TransactionManagementError("El recálculo de reserva requiere una transacción activa.")
+    if reservation.status in {
+        StockReservation.Status.RELEASED,
+        StockReservation.Status.CANCELLED,
+        StockReservation.Status.EXPIRED,
+    }:
+        raise ValidationError("Una reserva liberada, cancelada o vencida es inmutable.")
+    summary = reservation_quantity_summary(reservation)
+    if summary.consumed_quantity > 0:
+        if (
+            summary.active_quantity == 0
+            and summary.shortage_quantity == 0
+            and not has_pending_operations
+        ):
+            status = StockReservation.Status.CONSUMED
+        else:
+            status = StockReservation.Status.PARTIALLY_CONSUMED
+    elif summary.shortage_quantity > 0:
+        status = StockReservation.Status.PARTIALLY_RESERVED
+    else:
+        status = StockReservation.Status.RESERVED
+    if reservation.status != status:
+        now = timezone.now()
+        StockReservation.objects.filter(pk=reservation.pk).service_update(
+            status=status,
+            version=F("version") + 1,
+            updated_by=actor,
+            updated_at=now,
+        )
+        reservation.refresh_from_db()
+    return reservation
+
+
 def top_up_stock_reservation(
     *, reservation_id, actor, expected_version
 ) -> ReservationOperationResult:
@@ -554,7 +658,10 @@ def top_up_stock_reservation(
                 )
             if reservation.status == StockReservation.Status.RESERVED:
                 return ReservationOperationResult(reservation, already_applied=True)
-            if reservation.status != StockReservation.Status.PARTIALLY_RESERVED:
+            if reservation.status not in {
+                StockReservation.Status.PARTIALLY_RESERVED,
+                StockReservation.Status.PARTIALLY_CONSUMED,
+            }:
                 raise ValidationError("Solo una reserva parcial activa puede completarse.")
             _validate_request(request)
             preview = _build_preview(
@@ -562,22 +669,41 @@ def top_up_stock_reservation(
                 preferred_warehouse=reservation.preferred_warehouse,
                 allow_cross_warehouse=reservation.allow_cross_warehouse,
                 allow_partial=True,
+                actor=actor,
                 lock=True,
+                minimum_access_level=WarehouseUserAccess.AccessLevel.OPERATE,
             )
-            lines = {
-                line.commercial_request_line_id: line
-                for line in reservation.lines.select_for_update().prefetch_related("allocations")
-            }
             balance_map = {
                 balance.pk: balance
                 for values in _eligible_balances(
                     product_ids=[line.product_id for line in preview.lines],
                     preferred_warehouse_id=reservation.preferred_warehouse_id,
                     allow_cross_warehouse=reservation.allow_cross_warehouse,
+                    actor=actor,
                     lock=True,
+                    minimum_access_level=WarehouseUserAccess.AccessLevel.OPERATE,
                 ).values()
                 for balance in values
             }
+            lines = {
+                line.commercial_request_line_id: line
+                for line in reservation.lines.select_for_update().order_by("pk")
+            }
+            locked_allocations = list(
+                StockReservationAllocation.objects.select_for_update()
+                .filter(reservation_line__reservation=reservation)
+                .with_consumed_quantity()
+                .order_by("pk")
+            )
+            allocations_by_line: dict[int, list[StockReservationAllocation]] = {}
+            for allocation in locked_allocations:
+                allocations_by_line.setdefault(allocation.reservation_line_id, []).append(
+                    allocation
+                )
+            for reservation_line in lines.values():
+                reservation_line._prefetched_objects_cache = {
+                    "allocations": allocations_by_line.get(reservation_line.pk, [])
+                }
             now = timezone.now()
             added = Decimal("0")
             for proposal in preview.lines:
@@ -600,21 +726,16 @@ def top_up_stock_reservation(
                     added += quantity
             if added == 0:
                 return ReservationOperationResult(reservation, already_applied=True)
-            all_complete = all(
-                (
-                    StockReservationAllocation.objects.filter(
-                        reservation_line=line,
-                        status=StockReservationAllocation.Status.ACTIVE,
-                    ).aggregate(total=Sum("quantity"))["total"]
-                    or Decimal("0")
-                )
-                >= line.requested_quantity_snapshot
-                for line in lines.values()
-            )
+            summary = reservation_quantity_summary(reservation)
+            all_complete = summary.shortage_quantity == 0
             new_status = (
-                StockReservation.Status.RESERVED
-                if all_complete
-                else StockReservation.Status.PARTIALLY_RESERVED
+                StockReservation.Status.PARTIALLY_CONSUMED
+                if summary.consumed_quantity > 0
+                else (
+                    StockReservation.Status.RESERVED
+                    if all_complete
+                    else StockReservation.Status.PARTIALLY_RESERVED
+                )
             )
             StockReservation.objects.filter(pk=reservation.pk).service_update(
                 status=new_status,
@@ -644,6 +765,16 @@ def top_up_stock_reservation(
         raise
 
 
+def _require_allocation_warehouse_access(*, warehouse_ids, actor, minimum_level: str) -> None:
+    for warehouse_id in sorted(set(warehouse_ids)):
+        require_warehouse_access(
+            actor,
+            warehouse_id,
+            minimum_level,
+            lock=True,
+        )
+
+
 def _release_locked(
     *, reservation: StockReservation, actor, reason: str, terminal_status: str
 ) -> ReservationOperationResult:
@@ -652,42 +783,69 @@ def _release_locked(
     if reservation.status not in StockReservation.ACTIVE_STATUSES:
         raise ValidationError("La reserva no está activa.")
     now = timezone.now()
-    allocations = list(
-        StockReservationAllocation.objects.select_for_update()
-        .filter(
+    allocation_snapshot = list(
+        StockReservationAllocation.objects.filter(
             reservation_line__reservation=reservation,
-            status=StockReservationAllocation.Status.ACTIVE,
+            status__in=StockReservationAllocation.ACTIVE_STATUSES,
         )
-        .select_related("reservation_line")
-        .order_by("stock_balance_id", "pk")
+        .order_by("pk")
+        .values_list("pk", "stock_balance_id", "warehouse_id")
     )
-    balance_ids = sorted({item.stock_balance_id for item in allocations})
+    _require_allocation_warehouse_access(
+        warehouse_ids=(item[2] for item in allocation_snapshot),
+        actor=actor,
+        minimum_level=WarehouseUserAccess.AccessLevel.MANAGE,
+    )
+    allocation_ids = [item[0] for item in allocation_snapshot]
+    balance_ids = sorted({item[1] for item in allocation_snapshot})
     balances = {
         balance.pk: balance
         for balance in StockBalance.objects.select_for_update()
         .filter(pk__in=balance_ids)
-        .order_by("pk")
+        .order_by(
+            "product_id",
+            "warehouse_id",
+            "location_id",
+            "batch_id",
+            "serial_number_id",
+            "quality_status",
+            "pk",
+        )
     }
+    allocations = list(
+        StockReservationAllocation.objects.select_for_update()
+        .filter(
+            pk__in=allocation_ids,
+            status__in=StockReservationAllocation.ACTIVE_STATUSES,
+        )
+        .with_consumed_quantity()
+        .select_related("reservation_line")
+        .order_by("pk")
+    )
     event_type = {
         StockReservation.Status.RELEASED: ReservationLedgerEntry.EventType.RELEASED,
         StockReservation.Status.CANCELLED: ReservationLedgerEntry.EventType.CANCELLED,
         StockReservation.Status.EXPIRED: ReservationLedgerEntry.EventType.EXPIRED,
     }[terminal_status]
+    released_quantity = Decimal("0")
     for allocation in allocations:
+        remaining = allocation.active_quantity
+        if remaining <= 0:
+            StockReservationAllocation.objects.filter(pk=allocation.pk).service_update(
+                status=StockReservationAllocation.Status.CONSUMED,
+                released_at=None,
+                released_by=None,
+                release_reason="",
+            )
+            continue
         balance = balances[allocation.stock_balance_id]
-        if balance.reserved_quantity < allocation.quantity:
+        if balance.reserved_quantity < remaining:
             raise ValidationError("La cantidad reservada del saldo es inconsistente.")
         StockBalance.objects.filter(pk=balance.pk).update(
-            reserved_quantity=F("reserved_quantity") - allocation.quantity,
+            reserved_quantity=F("reserved_quantity") - remaining,
             updated_at=now,
         )
         balance.refresh_from_db()
-        StockReservationAllocation.objects.filter(pk=allocation.pk).service_update(
-            status=terminal_status,
-            released_at=now,
-            released_by=actor,
-            release_reason=reason,
-        )
         entry = ReservationLedgerEntry(
             effective_at=now,
             reservation=reservation,
@@ -695,7 +853,7 @@ def _release_locked(
             allocation=allocation,
             stock_balance=balance,
             event_type=event_type,
-            quantity_delta=-allocation.quantity,
+            quantity_delta=-remaining,
             reserved_balance_after=balance.reserved_quantity,
             actor=actor,
             reason=reason,
@@ -703,6 +861,13 @@ def _release_locked(
         entry._reservation_service_write = True
         entry.full_clean()
         entry.save(force_insert=True)
+        StockReservationAllocation.objects.filter(pk=allocation.pk).service_update(
+            status=terminal_status,
+            released_at=now,
+            released_by=actor,
+            release_reason=reason,
+        )
+        released_quantity += remaining
     StockReservation.objects.filter(pk=reservation.pk).service_update(
         status=terminal_status,
         released_at=now,
@@ -723,7 +888,11 @@ def _release_locked(
         commercial_request=reservation.commercial_request,
         reservation=reservation,
         actor=actor,
-        metadata={"status": terminal_status, "allocation_count": len(allocations)},
+        metadata={
+            "status": terminal_status,
+            "allocation_count": len(allocations),
+            "released_quantity": str(released_quantity),
+        },
     )
     return ReservationOperationResult(reservation)
 
@@ -768,6 +937,7 @@ def cancel_stock_reservation_for_request(
     )
     if not reservation:
         return None
+    ensure_reservation_visible(actor=actor, reservation=reservation)
     return _release_locked(
         reservation=reservation,
         actor=actor,
@@ -785,6 +955,7 @@ def expire_stock_reservation(*, reservation, actor) -> ReservationOperationResul
         require_active_permission(actor, "reservations.process_expired_stock_reservations")
         CommercialRequest.objects.select_for_update().get(pk=request_id)
         locked = StockReservation.objects.select_for_update().get(pk=reservation_id)
+        ensure_reservation_visible(actor=actor, reservation=locked)
         if locked.status in StockReservation.TERMINAL_STATUSES:
             return ReservationOperationResult(locked, already_applied=True)
         if not locked.expires_at or locked.expires_at > timezone.now():

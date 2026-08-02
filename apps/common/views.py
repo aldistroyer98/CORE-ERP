@@ -13,9 +13,9 @@ def home(request: HttpRequest) -> HttpResponse:
         "home.html",
         {
             "future_areas": [
-                "Reservas",
-                "Picking",
-                "Despacho",
+                "Alertas automáticas de vencimiento",
+                "Devoluciones comerciales completas",
+                "Reportes operativos consolidados",
             ]
         },
     )

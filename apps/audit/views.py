@@ -9,6 +9,7 @@ from apps.common.mixins import BusinessPermissionRequiredMixin
 from .forms import (
     AuditFilterForm,
     CommercialRequestAuditFilterForm,
+    FulfillmentAuditFilterForm,
     InventoryAuditFilterForm,
     MasterDataAuditFilterForm,
     ReservationAuditFilterForm,
@@ -16,12 +17,84 @@ from .forms import (
 )
 from .models import (
     CommercialRequestAuditEvent,
+    FulfillmentAuditEvent,
     InventoryAuditEvent,
     MasterDataAuditEvent,
     ReservationAuditEvent,
     SecurityAuditEvent,
     TraceabilityAuditEvent,
 )
+
+
+class FulfillmentAuditListView(BusinessPermissionRequiredMixin, ListView):
+    permission_required = "fulfillment.view_fulfillment_audit"
+    model = FulfillmentAuditEvent
+    template_name = "audit/fulfillment_event_list.html"
+    context_object_name = "events"
+    paginate_by = 25
+
+    def get_queryset(self):
+        from apps.users.constants import AUDITOR_ROLE, SYSTEM_ADMIN_ROLE
+        from apps.warehouses.models import WarehouseUserAccess
+
+        queryset = FulfillmentAuditEvent.objects.select_related(
+            "actor", "fulfillment_order", "picking_list", "shipment", "warehouse"
+        )
+        user = self.request.user
+        if not (
+            user.is_superuser
+            or user.groups.filter(name__in=(SYSTEM_ADMIN_ROLE, AUDITOR_ROLE)).exists()
+        ):
+            managed_ids = WarehouseUserAccess.objects.filter(
+                user=user,
+                is_active=True,
+                access_level=WarehouseUserAccess.AccessLevel.MANAGE,
+            ).values_list("warehouse_id", flat=True)
+            queryset = queryset.filter(warehouse_id__in=managed_ids)
+        self.filter_form = FulfillmentAuditFilterForm(self.request.GET)
+        if not self.filter_form.is_valid():
+            return queryset.none()
+        filters = self.filter_form.cleaned_data
+        if filters["event_type"]:
+            queryset = queryset.filter(event_type=filters["event_type"])
+        if filters["actor"]:
+            queryset = queryset.filter(
+                Q(actor__username__icontains=filters["actor"])
+                | Q(actor__first_name__icontains=filters["actor"])
+                | Q(actor__last_name__icontains=filters["actor"])
+            )
+        for field, prefix, target in (
+            ("fulfillment", "FUL-", "fulfillment_order_id"),
+            ("shipment", "SHP-", "shipment_id"),
+        ):
+            if filters[field]:
+                number = filters[field].upper().removeprefix(prefix).lstrip("0") or "0"
+                queryset = (
+                    queryset.filter(**{target: int(number)})
+                    if number.isdigit()
+                    else queryset.none()
+                )
+        if filters["warehouse"]:
+            queryset = queryset.filter(warehouse__code__icontains=filters["warehouse"])
+        if filters["date_from"]:
+            queryset = queryset.filter(
+                created_at__gte=timezone.make_aware(
+                    datetime.combine(filters["date_from"], time.min)
+                )
+            )
+        if filters["date_to"]:
+            queryset = queryset.filter(
+                created_at__lte=timezone.make_aware(datetime.combine(filters["date_to"], time.max))
+            )
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        params = self.request.GET.copy()
+        params.pop("page", None)
+        context["filter_form"] = self.filter_form
+        context["pagination_query"] = params.urlencode()
+        return context
 
 
 class ReservationAuditListView(BusinessPermissionRequiredMixin, ListView):

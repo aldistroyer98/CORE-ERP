@@ -52,29 +52,51 @@ Solicitud aprobada
 La reserva no disminuye el stock físico ni crea kardex. Una parcial conserva el
 faltante y puede completarse después sin reemplazar asignaciones existentes.
 
-## 4. Picking
+## 4. Fulfillment y picking
 
-Pedido reservado
-→ almacén recibe tarea
-→ operador localiza productos
-→ confirma lote o serie
-→ registra cantidades preparadas
-→ otro usuario puede verificar
+Solicitud aprobada con reserva activa
+→ Jefe de almacén libera a fulfillment
+→ se crea una lista por almacén
+→ se asigna operador con acceso `OPERATE`
+→ operador inicia y registra cantidades
+→ informa discrepancias cuando corresponda
+→ completa la lista
+→ otro usuario con `MANAGE` verifica
+→ un top-up posterior puede generar otra ola
 
-El picking no disminuye stock físico.
+Liberar, recoger y verificar no disminuyen stock físico ni reservado y no crean
+movimientos o ledgers. Cada servicio bloquea sus filas, exige versión esperada y
+respeta `WarehouseUserAccess`.
 
 ## 5. Despacho
 
-Pedido preparado
-→ se registra embalaje
-→ se registran documentos
-→ se registra transportista
-→ operador confirma despacho
-→ disminuye stock físico
-→ se libera la reserva
-→ pedido cambia a DESPACHADO
+Picking verificado
+→ se distribuye en uno o varios paquetes
+→ se sellan paquetes
+→ se crea Shipment de un solo almacén
+→ se preparan sus líneas y queda READY
+→ Jefe de almacén confirma despacho
+→ disminuyen físico y reservado por igual
+→ se crean movimiento, kardex, consumo y ledger de reserva
+→ Shipment queda DISPATCHED
 
-## 6. Cancelación
+Packing y preparación no mueven cantidades. Un despacho parcial justificado
+consume solo sus paquetes; el resto continúa reservado. La doble confirmación es
+idempotente y todo el despacho se confirma o revierte como una transacción.
+
+## 6. Entrega y cierre
+
+Shipment despachado
+→ se confirma receptor y entrega
+→ se adjunta evidencia o referencia validada
+→ todos los Shipments quedan entregados
+→ no quedan picking, discrepancias, paquetes ni reserva activa
+→ Jefe de almacén cierra FulfillmentOrder
+
+Entrega y cierre no modifican inventario ni reserva. Un remanente debe liberarse
+explícitamente antes del cierre; nunca se libera de forma silenciosa.
+
+## 7. Cancelación
 
 ### Antes de reservar
 
@@ -92,7 +114,7 @@ Las reservas se liberan y el stock disponible aumenta.
 
 No se cancela directamente. Se registra una devolución.
 
-## 7. Devolución
+## 8. Devolución
 
 Cliente devuelve producto
 → recepción de devolución
@@ -102,7 +124,7 @@ Cliente devuelve producto
 
 Una devolución no debe quedar disponible hasta ser evaluada.
 
-## 8. Transferencia
+## 9. Transferencia
 
 Almacén origen
 → validación de existencia
@@ -117,7 +139,7 @@ Cada confirmación se publica de forma atómica, actualiza la proyección de sal
 y agrega entradas inmutables al kardex. Una corrección genera una reversión; no
 edita el movimiento original.
 
-## 9. Vencimiento y FEFO
+## 10. Vencimiento y FEFO
 
 La fecha vencida vuelve `allocatable_quantity` igual a cero de inmediato. El
 comando `process_expired_batches` solo informa por defecto; con `--apply` y actor
@@ -127,9 +149,10 @@ FEFO consulta únicamente stock `RELEASED`, activo y no vencido. Sugiere lotes e
 orden de vencimiento y puede repartir una cantidad entre varios, pero no reserva,
 no despacha y no modifica inventario.
 
-## 10. Expiración de reservas
+## 11. Expiración de reservas
 
 `process_expired_reservations` lista reservas activas vencidas sin modificar
 datos. Con `--apply --actor` usa el servicio transaccional de expiración, libera
-`reserved_quantity`, conserva asignaciones y libro, y no crea movimientos físicos.
+solo el `reserved_quantity` remanente, conserva asignaciones, consumos y libro, y
+no crea movimientos físicos.
 Su programación futura corresponde a infraestructura; CORE7 no añade Celery.

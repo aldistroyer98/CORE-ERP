@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Nuevo Shipment · CORE ERP{% endblock %}
+{% block content %}
+<section class="container py-4"><h1 class="h3">Nuevo Shipment para {{ fulfillment.fulfillment_number }}</h1>
+<form method="post" class="card card-body border-0 shadow-sm">{% csrf_token %}{{ form.non_field_errors }}<div class="row g-3">{% for field in form %}<div class="col-md-6">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}</div><div class="mt-4"><button class="btn btn-primary">Crear borrador</button></div></form></section>
+{% endblock %}
+

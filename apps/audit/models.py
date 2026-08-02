@@ -393,3 +393,122 @@ class ReservationAuditEvent(models.Model):
     @property
     def metadata_display(self) -> str:
         return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+class FulfillmentAuditEvent(models.Model):
+    class EventType(models.TextChoices):
+        WAREHOUSE_ACCESS_GRANTED = "WAREHOUSE_ACCESS_GRANTED", "Acceso a almacén otorgado"
+        WAREHOUSE_ACCESS_CHANGED = "WAREHOUSE_ACCESS_CHANGED", "Acceso a almacén modificado"
+        WAREHOUSE_ACCESS_REVOKED = "WAREHOUSE_ACCESS_REVOKED", "Acceso a almacén revocado"
+        FULFILLMENT_RELEASED = "FULFILLMENT_RELEASED", "Solicitud liberada a almacén"
+        FULFILLMENT_RELEASE_REJECTED = (
+            "FULFILLMENT_RELEASE_REJECTED",
+            "Liberación a almacén rechazada",
+        )
+        PICKING_WAVE_CREATED = "PICKING_WAVE_CREATED", "Ola de picking creada"
+        PICKING_ASSIGNED = "PICKING_ASSIGNED", "Picking asignado"
+        PICKING_STARTED = "PICKING_STARTED", "Picking iniciado"
+        ITEM_PICKED = "ITEM_PICKED", "Producto recogido"
+        PICKING_DISCREPANCY_REPORTED = (
+            "PICKING_DISCREPANCY_REPORTED",
+            "Discrepancia de picking registrada",
+        )
+        PICKING_COMPLETED = "PICKING_COMPLETED", "Picking completado"
+        PICKING_VERIFIED = "PICKING_VERIFIED", "Picking verificado"
+        PACKAGE_CREATED = "PACKAGE_CREATED", "Paquete creado"
+        PACKAGE_ITEM_ADDED = "PACKAGE_ITEM_ADDED", "Producto embalado"
+        PACKAGE_ITEM_REMOVED = "PACKAGE_ITEM_REMOVED", "Producto retirado del paquete"
+        PACKAGE_SEALED = "PACKAGE_SEALED", "Paquete sellado"
+        PACKAGE_REOPENED = "PACKAGE_REOPENED", "Paquete reabierto"
+        PACKING_COMPLETED = "PACKING_COMPLETED", "Embalaje completado"
+        SHIPMENT_CREATED = "SHIPMENT_CREATED", "Despacho creado"
+        SHIPMENT_READY = "SHIPMENT_READY", "Despacho preparado"
+        SHIPMENT_DISPATCHED = "SHIPMENT_DISPATCHED", "Despacho confirmado"
+        SHIPMENT_PARTIALLY_DISPATCHED = (
+            "SHIPMENT_PARTIALLY_DISPATCHED",
+            "Despacho parcial confirmado",
+        )
+        SHIPMENT_DISPATCH_REJECTED = (
+            "SHIPMENT_DISPATCH_REJECTED",
+            "Confirmación de despacho rechazada",
+        )
+        RESERVATION_CONSUMED = "RESERVATION_CONSUMED", "Reserva consumida"
+        DELIVERY_CONFIRMED = "DELIVERY_CONFIRMED", "Entrega confirmada"
+        DELIVERY_EVIDENCE_UPLOADED = (
+            "DELIVERY_EVIDENCE_UPLOADED",
+            "Evidencia de entrega cargada",
+        )
+        FULFILLMENT_CLOSED = "FULFILLMENT_CLOSED", "Fulfillment cerrado"
+        FULFILLMENT_CANCELLED = "FULFILLMENT_CANCELLED", "Fulfillment cancelado"
+        STALE_VERSION_REJECTED = "STALE_VERSION_REJECTED", "Versión obsoleta rechazada"
+
+    created_at = models.DateTimeField("fecha", auto_now_add=True, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="actor",
+        related_name="fulfillment_audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    event_type = models.CharField("evento", max_length=48, choices=EventType.choices, db_index=True)
+    fulfillment_order = models.ForeignKey(
+        "fulfillment.FulfillmentOrder",
+        related_name="audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    picking_list = models.ForeignKey(
+        "fulfillment.PickingList",
+        related_name="audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    shipment = models.ForeignKey(
+        "shipping.Shipment",
+        related_name="audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    warehouse = models.ForeignKey(
+        "warehouses.Warehouse",
+        related_name="fulfillment_audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    metadata = models.JSONField("metadatos", default=dict, blank=True)
+    objects = ImmutableAuditQuerySet.as_manager()
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        verbose_name = "evento de auditoría de fulfillment"
+        verbose_name_plural = "eventos de auditoría de fulfillment"
+        indexes = [
+            models.Index(fields=("event_type", "created_at"), name="audit_ful_event_date"),
+            models.Index(fields=("fulfillment_order", "created_at"), name="audit_ful_order_date"),
+            models.Index(fields=("picking_list", "created_at"), name="audit_ful_pick_date"),
+            models.Index(fields=("shipment", "created_at"), name="audit_ful_ship_date"),
+            models.Index(fields=("warehouse", "created_at"), name="audit_ful_wh_date"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_event_type_display()} · {self.created_at:%Y-%m-%d %H:%M:%S}"
+
+    def save(self, *args, **kwargs) -> None:
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("Los eventos de auditoría son inmutables.")
+        from .services import sanitize_fulfillment_metadata
+
+        self.metadata = sanitize_fulfillment_metadata(self.metadata)
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Los eventos de auditoría son inmutables.")
+
+    @property
+    def metadata_display(self) -> str:
+        return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)

@@ -1,7 +1,8 @@
 from django import forms
 
 from apps.common.forms import BootstrapFormMixin
-from apps.warehouses.models import Warehouse
+from apps.warehouses.models import Warehouse, WarehouseUserAccess
+from apps.warehouses.policies import visible_warehouses
 
 
 class ReservationOptionsForm(BootstrapFormMixin, forms.Form):
@@ -16,8 +17,12 @@ class ReservationOptionsForm(BootstrapFormMixin, forms.Form):
     )
 
     def __init__(self, *args, **kwargs) -> None:
+        actor = kwargs.pop("actor", None)
+        minimum_access_level = kwargs.pop(
+            "minimum_access_level", WarehouseUserAccess.AccessLevel.VIEW
+        )
         super().__init__(*args, **kwargs)
-        self.fields["preferred_warehouse"].queryset = Warehouse.objects.filter(
+        queryset = Warehouse.objects.filter(
             is_active=True, allows_commercial_reservations=True
         ).exclude(
             warehouse_kind__in=(
@@ -28,6 +33,11 @@ class ReservationOptionsForm(BootstrapFormMixin, forms.Form):
                 Warehouse.WarehouseKind.IN_TRANSIT,
             )
         )
+        if actor is not None:
+            queryset = queryset.filter(
+                pk__in=visible_warehouses(actor, minimum_level=minimum_access_level).values("pk")
+            )
+        self.fields["preferred_warehouse"].queryset = queryset
         self.apply_bootstrap()
 
     def clean(self):

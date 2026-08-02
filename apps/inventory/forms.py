@@ -59,8 +59,10 @@ class StockMovementLineForm(BootstrapFormMixin, forms.ModelForm):
             "notes",
         )
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, actor=None, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        from apps.warehouses.policies import visible_warehouses
+
         self.fields["product"].queryset = Product.objects.filter(is_active=True).select_related(
             "stock_uom"
         )
@@ -70,13 +72,18 @@ class StockMovementLineForm(BootstrapFormMixin, forms.ModelForm):
         self.fields["serial_number"].queryset = SerialNumber.objects.active().select_related(
             "product"
         )
-        self.fields["source_warehouse"].queryset = Warehouse.objects.filter(is_active=True)
-        self.fields["destination_warehouse"].queryset = Warehouse.objects.filter(is_active=True)
+        warehouses = Warehouse.objects.filter(is_active=True)
+        if actor is not None:
+            warehouses = warehouses.filter(
+                pk__in=visible_warehouses(actor, minimum_level="OPERATE")
+            )
+        self.fields["source_warehouse"].queryset = warehouses
+        self.fields["destination_warehouse"].queryset = warehouses
         self.fields["source_location"].queryset = WarehouseLocation.objects.filter(
-            is_active=True, warehouse__is_active=True
+            is_active=True, warehouse__in=warehouses
         ).select_related("warehouse")
         self.fields["destination_location"].queryset = WarehouseLocation.objects.filter(
-            is_active=True, warehouse__is_active=True
+            is_active=True, warehouse__in=warehouses
         ).select_related("warehouse")
         self.fields["source_quality_status"].choices = (
             ("", "---------"),

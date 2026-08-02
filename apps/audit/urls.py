@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     CommercialRequestAuditListView,
+    FulfillmentAuditListView,
     InventoryAuditListView,
     MasterDataAuditListView,
     ReservationAuditListView,
@@ -13,6 +14,7 @@ from .views import (
 app_name = "audit"
 
 urlpatterns = [
+    path("audit/fulfillment/", FulfillmentAuditListView.as_view(), name="fulfillment-list"),
     path("audit/reservations/", ReservationAuditListView.as_view(), name="reservation-list"),
     path(
         "audit/commercial-requests/",

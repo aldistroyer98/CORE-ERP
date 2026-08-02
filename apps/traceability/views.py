@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import DecimalField, Exists, OuterRef, Q, Sum
+from django.db.models import DecimalField, Exists, OuterRef, Prefetch, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -13,6 +13,9 @@ from django.views.generic import DetailView, ListView, TemplateView
 from apps.audit.models import TraceabilityAuditEvent
 from apps.audit.services import record_traceability_event
 from apps.common.mixins import BusinessPermissionRequiredMixin
+from apps.inventory.models import StockBalance
+from apps.warehouses.models import WarehouseUserAccess
+from apps.warehouses.policies import visible_warehouses
 
 from .forms import (
     BatchForm,
@@ -34,19 +37,39 @@ from .services import (
 DECIMAL_OUTPUT = DecimalField(max_digits=20, decimal_places=6)
 
 
+def _visible_stock_balances(user):
+    return StockBalance.objects.filter(
+        warehouse__in=visible_warehouses(
+            user,
+            minimum_level=WarehouseUserAccess.AccessLevel.VIEW,
+        )
+    ).select_related("warehouse", "location")
+
+
 class TraceabilityDashboardView(BusinessPermissionRequiredMixin, TemplateView):
     permission_required = "traceability.view_batch_traceability"
     template_name = "traceability/dashboard.html"
 
     def get_context_data(self, **kwargs) -> dict:
         context = super().get_context_data(**kwargs)
+        visible_balances = _visible_stock_balances(self.request.user)
+        visible_warehouse_ids = visible_warehouses(
+            self.request.user,
+            minimum_level=WarehouseUserAccess.AccessLevel.VIEW,
+        ).values("pk")
         context.update(
             {
                 "active_batches": Batch.objects.active().count(),
                 "expired_batches": Batch.objects.active().expired().count(),
-                "serials_with_stock": SerialNumber.objects.with_stock().count(),
+                "serials_with_stock": SerialNumber.objects.filter(
+                    stock_balances__in=visible_balances,
+                    stock_balances__physical_quantity__gt=0,
+                )
+                .distinct()
+                .count(),
                 "draft_inspections": QualityInspection.objects.filter(
-                    status=QualityInspection.Status.DRAFT
+                    status=QualityInspection.Status.DRAFT,
+                    warehouse_id__in=visible_warehouse_ids,
                 ).count(),
             }
         )
@@ -61,9 +84,18 @@ class BatchListView(BusinessPermissionRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
+        visible_warehouse_ids = visible_warehouses(
+            self.request.user,
+            minimum_level=WarehouseUserAccess.AccessLevel.VIEW,
+        ).values("pk")
         queryset = Batch.objects.select_related("product__brand", "product__category").annotate(
             physical_total=Coalesce(
-                Sum("stock_balances__physical_quantity"), 0, output_field=DECIMAL_OUTPUT
+                Sum(
+                    "stock_balances__physical_quantity",
+                    filter=Q(stock_balances__warehouse_id__in=visible_warehouse_ids),
+                ),
+                0,
+                output_field=DECIMAL_OUTPUT,
             ),
             allocatable_total=Coalesce(
                 Sum(
@@ -72,6 +104,7 @@ class BatchListView(BusinessPermissionRequiredMixin, ListView):
                         stock_balances__quality_status=QualityStatus.RELEASED,
                         stock_balances__blocked_quantity=0,
                         stock_balances__reserved_quantity=0,
+                        stock_balances__warehouse_id__in=visible_warehouse_ids,
                         expiry_date__gte=timezone.localdate(),
                         is_active=True,
                     ),
@@ -116,12 +149,11 @@ class BatchListView(BusinessPermissionRequiredMixin, ListView):
         if not self.request.user.has_perm(
             "traceability.manage_batches"
         ) and not self.request.user.has_perm("traceability.view_traceability_audit"):
-            from apps.inventory.models import StockBalance
-
             queryset = queryset.annotate(
                 _has_released_stock=Exists(
                     StockBalance.objects.filter(
                         batch_id=OuterRef("pk"),
+                        warehouse_id__in=visible_warehouse_ids,
                         quality_status=QualityStatus.RELEASED,
                         physical_quantity__gt=0,
                     )
@@ -204,9 +236,9 @@ class BatchDetailView(BusinessPermissionRequiredMixin, DetailView):
     context_object_name = "batch"
 
     def get_queryset(self):
+        visible_balances = _visible_stock_balances(self.request.user)
         return Batch.objects.select_related("product", "created_by", "updated_by").prefetch_related(
-            "stock_balances__warehouse",
-            "stock_balances__location",
+            Prefetch("stock_balances", queryset=visible_balances),
             "stock_ledger_entries__movement",
             "quality_inspections",
             "traceability_audit_events__actor",
@@ -254,8 +286,9 @@ class SerialListView(BusinessPermissionRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
+        visible_balances = _visible_stock_balances(self.request.user)
         queryset = SerialNumber.objects.select_related("product").prefetch_related(
-            "stock_balances__warehouse", "stock_balances__location"
+            Prefetch("stock_balances", queryset=visible_balances)
         )
         search = self.request.GET.get("q", "").strip()
         if search:
@@ -269,10 +302,16 @@ class SerialListView(BusinessPermissionRequiredMixin, ListView):
             queryset = queryset.filter(is_active=active == "true")
         stock = self.request.GET.get("stock", "")
         if stock == "true":
-            queryset = queryset.with_stock()
+            queryset = queryset.filter(
+                stock_balances__in=visible_balances,
+                stock_balances__physical_quantity__gt=0,
+            )
         elif stock == "false":
-            queryset = queryset.exclude(stock_balances__physical_quantity__gt=0)
-        return queryset.order_by("product__code", "serial_number")
+            queryset = queryset.exclude(
+                stock_balances__in=visible_balances,
+                stock_balances__physical_quantity__gt=0,
+            )
+        return queryset.distinct().order_by("product__code", "serial_number")
 
     def get_context_data(self, **kwargs) -> dict:
         context = super().get_context_data(**kwargs)
@@ -302,11 +341,11 @@ class SerialDetailView(BusinessPermissionRequiredMixin, DetailView):
     context_object_name = "serial"
 
     def get_queryset(self):
+        visible_balances = _visible_stock_balances(self.request.user)
         return SerialNumber.objects.select_related(
             "product", "created_by", "updated_by"
         ).prefetch_related(
-            "stock_balances__warehouse",
-            "stock_balances__location",
+            Prefetch("stock_balances", queryset=visible_balances),
             "stock_ledger_entries__movement",
             "quality_inspections",
             "traceability_audit_events__actor",
@@ -336,9 +375,13 @@ class QualityInspectionListView(BusinessPermissionRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self):
+        visible_warehouse_ids = visible_warehouses(
+            self.request.user,
+            minimum_level=WarehouseUserAccess.AccessLevel.VIEW,
+        ).values("pk")
         queryset = QualityInspection.objects.select_related(
             "batch__product", "serial_number__product", "warehouse", "location", "inspected_by"
-        )
+        ).filter(warehouse_id__in=visible_warehouse_ids)
         for parameter in ("status", "decision", "source_quality_status"):
             value = self.request.GET.get(parameter, "")
             if value:
@@ -384,14 +427,14 @@ class QualityInspectionFormView(BusinessPermissionRequiredMixin, View):
             request,
             self.template_name,
             {
-                "form": QualityInspectionForm(instance=self.inspection),
+                "form": QualityInspectionForm(instance=self.inspection, actor=request.user),
                 "inspection": self.inspection,
             },
         )
 
     def post(self, request, *args, **kwargs) -> HttpResponse:
         self.inspection = self.get_object()
-        form = QualityInspectionForm(request.POST, instance=self.inspection)
+        form = QualityInspectionForm(request.POST, instance=self.inspection, actor=request.user)
         if form.is_valid():
             try:
                 inspection = save_quality_inspection_draft(form=form, actor=request.user)
@@ -414,7 +457,14 @@ class QualityInspectionCreateView(QualityInspectionFormView):
 
 class QualityInspectionUpdateView(QualityInspectionFormView):
     def get_object(self):
-        inspection = get_object_or_404(QualityInspection, pk=self.kwargs["pk"])
+        inspection = get_object_or_404(
+            QualityInspection,
+            pk=self.kwargs["pk"],
+            warehouse__in=visible_warehouses(
+                self.request.user,
+                minimum_level=WarehouseUserAccess.AccessLevel.OPERATE,
+            ),
+        )
         if inspection.status != QualityInspection.Status.DRAFT:
             raise PermissionDenied("Las inspecciones publicadas no pueden editarse.")
         return inspection
@@ -427,15 +477,23 @@ class QualityInspectionDetailView(BusinessPermissionRequiredMixin, DetailView):
     context_object_name = "inspection"
 
     def get_queryset(self):
-        return QualityInspection.objects.select_related(
-            "batch__product",
-            "serial_number__product",
-            "warehouse",
-            "location",
-            "inspected_by",
-            "posted_by",
-            "generated_movement",
-        ).prefetch_related("traceability_audit_events__actor")
+        visible_warehouse_ids = visible_warehouses(
+            self.request.user,
+            minimum_level=WarehouseUserAccess.AccessLevel.VIEW,
+        ).values("pk")
+        return (
+            QualityInspection.objects.select_related(
+                "batch__product",
+                "serial_number__product",
+                "warehouse",
+                "location",
+                "inspected_by",
+                "posted_by",
+                "generated_movement",
+            )
+            .filter(warehouse_id__in=visible_warehouse_ids)
+            .prefetch_related("traceability_audit_events__actor")
+        )
 
     def get_context_data(self, **kwargs) -> dict:
         context = super().get_context_data(**kwargs)
@@ -483,10 +541,10 @@ class FefoView(BusinessPermissionRequiredMixin, View):
     template_name = "traceability/fefo.html"
 
     def get(self, request) -> HttpResponse:
-        form = FefoSuggestionForm(request.GET or None)
+        form = FefoSuggestionForm(request.GET or None, actor=request.user)
         suggestion = None
         if request.GET and form.is_valid():
-            suggestion = suggest_fefo_allocation(**form.cleaned_data)
+            suggestion = suggest_fefo_allocation(actor=request.user, **form.cleaned_data)
             record_traceability_event(
                 TraceabilityAuditEvent.EventType.FEFO_PREVIEWED,
                 actor=request.user,

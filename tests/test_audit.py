@@ -8,7 +8,11 @@ from django.urls import reverse
 
 from apps.audit.admin import SecurityAuditEventAdmin
 from apps.audit.models import SecurityAuditEvent
-from apps.audit.services import record_security_event, sanitize_metadata
+from apps.audit.services import (
+    record_security_event,
+    sanitize_fulfillment_metadata,
+    sanitize_metadata,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -32,6 +36,27 @@ def test_metadata_sanitizer_removes_secrets_and_bounds_values():
     assert len(metadata["long"]) == 300
     assert metadata["nested"] == {"safe": "kept"}
     assert metadata["items"] == [{"action": "kept"}]
+
+
+def test_fulfillment_metadata_sanitizer_removes_nested_addresses_and_binary_values():
+    metadata = sanitize_fulfillment_metadata(
+        {
+            "shipment_id": 7,
+            "details": {
+                "address_line_1": "No debe persistir",
+                "postal_code": "00000",
+                "status": "READY",
+                "document": b"binary",
+            },
+            "items": [{"product": "P-1", "direccion": "Privada"}, bytearray(b"raw")],
+        }
+    )
+
+    assert metadata == {
+        "shipment_id": 7,
+        "details": {"status": "READY"},
+        "items": [{"product": "P-1"}],
+    }
 
 
 def test_audit_event_keeps_actor_and_target_separate(django_user_model, rf):
@@ -74,6 +99,7 @@ def test_audit_has_no_mutation_routes():
         "traceability-list",
         "commercial-request-list",
         "reservation-list",
+        "fulfillment-list",
     }
     assert not {name for name in route_names if "create" in name or "delete" in name}
 

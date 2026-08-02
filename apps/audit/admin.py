@@ -2,12 +2,52 @@ from django.contrib import admin
 
 from .models import (
     CommercialRequestAuditEvent,
+    FulfillmentAuditEvent,
     InventoryAuditEvent,
     MasterDataAuditEvent,
     ReservationAuditEvent,
     SecurityAuditEvent,
     TraceabilityAuditEvent,
 )
+
+
+@admin.register(FulfillmentAuditEvent)
+class FulfillmentAuditEventAdmin(admin.ModelAdmin):
+    list_display = (
+        "created_at",
+        "event_type",
+        "fulfillment_order",
+        "shipment",
+        "warehouse",
+        "actor",
+    )
+    list_filter = ("event_type", "warehouse", "created_at")
+    search_fields = (
+        "fulfillment_order__id",
+        "picking_list__id",
+        "shipment__id",
+        "warehouse__code",
+        "actor__username",
+    )
+    readonly_fields = (
+        "created_at",
+        "event_type",
+        "fulfillment_order",
+        "picking_list",
+        "shipment",
+        "warehouse",
+        "actor",
+        "metadata",
+    )
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
 
 
 @admin.register(ReservationAuditEvent)

@@ -65,6 +65,8 @@ class StockReservationAllocationAdmin(ReadOnlyReservationAdmin):
         "batch",
         "serial_number",
         "quantity",
+        "active_quantity",
+        "consumed_quantity",
         "status",
     )
     list_filter = ("status", "warehouse", "quality_status")

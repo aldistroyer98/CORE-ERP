@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Fulfillment · CORE ERP{% endblock %}
+{% block content %}
+<section class="container-fluid container-xl py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">Órdenes de fulfillment</h1>
+    <div class="d-flex gap-2">
+      {% if perms.fulfillment.release_to_warehouse %}<a class="btn btn-primary" href="{% url 'fulfillment:pending' %}">Pendientes de liberación</a>{% endif %}
+      <a class="btn btn-outline-primary" href="{% url 'fulfillment:picking-list' %}">Picking</a>
+    </div>
+  </div>
+  <form method="get" class="card card-body border-0 shadow-sm mb-3">
+    <div class="row g-2">
+      <div class="col-md-5"><label class="form-label" for="q">Buscar</label><input class="form-control" id="q" name="q" value="{{ filters.q }}" placeholder="Fulfillment o cliente"></div>
+      <div class="col-md-4"><label class="form-label" for="status">Estado</label><select class="form-select" id="status" name="status"><option value="">Todos</option>{% for value, label in statuses %}<option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="col-md-3 d-flex align-items-end"><button class="btn btn-outline-primary" type="submit">Filtrar</button></div>
+    </div>
+  </form>
+  <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table align-middle mb-0">
+    <thead><tr><th>Fulfillment</th><th>Solicitud</th><th>Cliente</th><th>Estado</th><th>Picking</th><th>Paquetes</th><th>Fecha requerida</th></tr></thead>
+    <tbody>{% for item in fulfillment_orders %}<tr><td><a href="{% url 'fulfillment:detail' item.pk %}">{{ item.fulfillment_number }}</a></td><td>{{ item.commercial_request.request_number }}</td><td>{{ item.commercial_request.customer_legal_name_snapshot|default:item.commercial_request.customer.legal_name }}</td><td>{{ item.get_status_display }}</td><td>{{ item.picking_count }}</td><td>{{ item.package_count }}</td><td>{{ item.requested_delivery_date_snapshot|date:"d/m/Y" }}</td></tr>{% empty %}<tr><td colspan="7" class="text-center py-4">No hay órdenes visibles.</td></tr>{% endfor %}</tbody>
+  </table></div></div>
+  {% include "includes/pagination.html" %}
+</section>
+{% endblock %}

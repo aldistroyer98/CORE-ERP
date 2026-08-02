@@ -235,10 +235,11 @@ Los lotes vencidos, bloqueados u observados no pueden reservarse.
 `CommercialRequest` conserva exclusivamente `DRAFT`, `SUBMITTED`,
 `UNDER_REVIEW`, `OBSERVED`, `APPROVED`, `REJECTED` y `CANCELLED`.
 
-`StockReservation` conserva `PARTIALLY_RESERVED`, `RESERVED`, `RELEASED`,
-`CANCELLED` y `EXPIRED`. Una solicitud aprobada puede no tener reserva, tener una
-activa o conservar solo reservas históricas terminales. Los futuros estados de
-picking y despacho pertenecerán a sus propios procesos y no se anticipan en la
+`StockReservation` conserva `PARTIALLY_RESERVED`, `RESERVED`,
+`PARTIALLY_CONSUMED`, `CONSUMED`, `RELEASED`, `CANCELLED` y `EXPIRED`. Una
+solicitud aprobada puede no tener reserva, tener una activa o conservar solo
+reservas históricas terminales. Los estados de picking y despacho pertenecen a
+`FulfillmentOrder`, `PickingList`, `Package` y `Shipment`; no se agregan a la
 solicitud comercial.
 
 ## 9. Indicadores iniciales
@@ -254,7 +255,7 @@ solicitud comercial.
 - Despachos realizados
 - Tiempo promedio por etapa
 
-## 10. Estado implementado hasta CORE7
+## 10. Estado implementado hasta CORE8
 
 Ya están disponibles los datos maestros, el motor de movimientos, lotes, series,
 estados de calidad, inspecciones, vencimientos, trazabilidad y sugerencia FEFO.
@@ -264,8 +265,14 @@ independientes. Las cantidades no se editan en Producto, Batch ni SerialNumber.
 CORE6 implementa solicitudes comerciales con snapshots, asignación, revisión,
 observación, corrección, aprobación, rechazo, cancelación y auditoría. Una
 aprobación no reserva stock y la disponibilidad FEFO es solo informativa. Las
-CORE7 implementa reservas completas y parciales, top-up, FEFO, asignación serial,
+CORE7 implementó reservas completas y parciales, top-up, FEFO, asignación serial,
 varios almacenes, liberación, cancelación y expiración con un libro lógico
 inmutable. Reservar no crea movimientos físicos y los movimientos ordinarios no
-consumen stock reservado. No existen todavía picking, despacho,
-compras, costos, valoración, facturación, contabilidad, finanzas ni SUNAT.
+consumen stock reservado.
+
+CORE8 añade acceso operativo por almacén, disponibilidad compartida, liberación
+a fulfillment, olas de picking, verificación, packing, varios Shipments,
+despachos parciales, consumo inmutable de reservas, entrega, evidencia y cierre.
+El despacho reduce físico y reservado por la misma cantidad y conserva estable
+la disponibilidad. Compras, costos, valoración, facturación, contabilidad,
+finanzas y SUNAT permanecen fuera de alcance.

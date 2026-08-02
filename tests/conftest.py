@@ -17,7 +17,28 @@ from apps.users.constants import (
     WAREHOUSE_OPERATOR_ROLE,
 )
 from apps.users.roles import sync_canonical_roles
-from apps.warehouses.models import Warehouse, WarehouseLocation
+from apps.warehouses.models import Warehouse, WarehouseLocation, WarehouseUserAccess
+
+
+def _grant_order_warehouse_accesses(request, warehouse):
+    if "order_users" not in request.fixturenames:
+        return
+    users = request.getfixturevalue("order_users")
+    for key, level in (
+        ("warehouse_operator", WarehouseUserAccess.AccessLevel.OPERATE),
+        ("warehouse_manager", WarehouseUserAccess.AccessLevel.MANAGE),
+        ("quality", WarehouseUserAccess.AccessLevel.OPERATE),
+    ):
+        access = WarehouseUserAccess(
+            user=users[key],
+            warehouse=warehouse,
+            access_level=level,
+            created_by=users["admin"],
+            updated_by=users["admin"],
+        )
+        access.full_clean()
+        access._warehouse_access_service_write = True
+        access.save()
 
 
 @pytest.fixture
@@ -96,10 +117,15 @@ def active_serial(serial_product):
 
 
 @pytest.fixture
-def inventory_warehouse():
-    return Warehouse.objects.create(
-        code="INV-WH-1", name="Almacén inventario", warehouse_kind=Warehouse.WarehouseKind.GENERAL
+def inventory_warehouse(request):
+    warehouse = Warehouse.objects.create(
+        code="INV-WH-1",
+        name="Almacén inventario",
+        warehouse_kind=Warehouse.WarehouseKind.GENERAL,
+        allows_commercial_reservations=True,
     )
+    _grant_order_warehouse_accesses(request, warehouse)
+    return warehouse
 
 
 @pytest.fixture
@@ -110,10 +136,15 @@ def inventory_location(inventory_warehouse):
 
 
 @pytest.fixture
-def second_inventory_warehouse():
-    return Warehouse.objects.create(
-        code="INV-WH-2", name="Segundo almacén", warehouse_kind=Warehouse.WarehouseKind.GENERAL
+def second_inventory_warehouse(request):
+    warehouse = Warehouse.objects.create(
+        code="INV-WH-2",
+        name="Segundo almacén",
+        warehouse_kind=Warehouse.WarehouseKind.GENERAL,
+        allows_commercial_reservations=True,
     )
+    _grant_order_warehouse_accesses(request, warehouse)
+    return warehouse
 
 
 @pytest.fixture

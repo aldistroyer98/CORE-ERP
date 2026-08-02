@@ -163,12 +163,14 @@ class Command(BaseCommand):
         if negative_available:
             errors.append(f"Balances con disponible negativo: {negative_available}.")
 
-        reserved_support = {
-            row["stock_balance_id"]: row["total"]
-            for row in StockReservationAllocation.objects.filter(status="ACTIVE")
-            .values("stock_balance_id")
-            .annotate(total=Sum("quantity"))
-        }
+        reserved_support: dict[int, Decimal] = {}
+        for allocation in StockReservationAllocation.objects.filter(
+            status__in=StockReservationAllocation.ACTIVE_STATUSES
+        ).with_consumed_quantity():
+            reserved_support[allocation.stock_balance_id] = (
+                reserved_support.get(allocation.stock_balance_id, Decimal("0"))
+                + allocation.active_quantity
+            )
         for balance in balances:
             expected_reserved = reserved_support.get(balance.pk, Decimal("0"))
             if balance.reserved_quantity != expected_reserved:

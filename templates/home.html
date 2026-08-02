@@ -14,12 +14,15 @@
         {% if perms.traceability.view_batch_traceability %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'traceability:dashboard' %}"><strong>Trazabilidad</strong><span class="text-secondary">Lotes, series, vencimientos y FEFO</span></a></div>{% endif %}
         {% if perms.traceability.view_qualityinspection %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'traceability:inspection-list' %}"><strong>Calidad</strong><span class="text-secondary">Inspecciones y cambios auditables de estado</span></a></div>{% endif %}
         {% if perms.orders.view_commercialrequest %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'orders:list' %}"><strong>Solicitudes comerciales</strong><span class="text-secondary">Registro, revisión y aprobación sin reservar stock</span></a></div>{% endif %}
+        {% if perms.reservations.view_all_stock_reservations or perms.reservations.view_own_stock_reservation %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'reservations:list' %}"><strong>Reservas</strong><span class="text-secondary">Compromisos de stock, faltantes y consumo</span></a></div>{% endif %}
+        {% if perms.fulfillment.view_fulfillment_orders %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'fulfillment:list' %}"><strong>Fulfillment</strong><span class="text-secondary">Liberación, olas, picking y embalaje</span></a></div>{% endif %}
+        {% if perms.shipping.view_shipment %}<div class="col"><a class="card card-body h-100 text-decoration-none shadow-sm border-0" href="{% url 'shipping:list' %}"><strong>Despachos</strong><span class="text-secondary">Preparación, salida reservada, entrega y evidencia</span></a></div>{% endif %}
       </div>
     </div>
   </section>
   <section class="py-5 bg-white border-top">
     <div class="container">
-      <h2 class="h3 mb-4">Próximos dominios del producto</h2>
+      <h2 class="h3 mb-4">Trabajo posterior al alcance actual</h2>
       <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-3">
         {% for area in future_areas %}<div class="col"><div class="border rounded-3 p-3 h-100 bg-light-subtle"><span class="fw-semibold">{{ area }}</span></div></div>{% endfor %}
       </div>

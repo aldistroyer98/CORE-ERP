@@ -8,6 +8,7 @@ from django.views.generic import DetailView, ListView
 
 from apps.common.mixins import BusinessPermissionRequiredMixin
 from apps.orders.models import CommercialRequest
+from apps.warehouses.models import WarehouseUserAccess
 
 from .forms import (
     CreateReservationForm,
@@ -15,8 +16,11 @@ from .forms import (
     ReleaseReservationForm,
     ReservationOptionsForm,
 )
-from .models import StockReservation, StockReservationAllocation
-from .policies import visible_stock_reservations
+from .models import ReservationLedgerEntry, StockReservation
+from .policies import (
+    visible_stock_reservation_allocations,
+    visible_stock_reservations,
+)
 from .services import (
     ReservationShortageError,
     create_stock_reservation,
@@ -40,6 +44,9 @@ class StockReservationListView(BusinessPermissionRequiredMixin, ListView):
         return any(self.request.user.has_perm(item) for item in self.permission_required)
 
     def get_queryset(self):
+        allocations = visible_stock_reservation_allocations(
+            self.request.user
+        ).with_consumed_quantity()
         queryset = (
             visible_stock_reservations(self.request.user)
             .select_related(
@@ -48,7 +55,12 @@ class StockReservationListView(BusinessPermissionRequiredMixin, ListView):
                 "preferred_warehouse",
                 "reserved_by",
             )
-            .prefetch_related("lines__allocations")
+            .prefetch_related(
+                Prefetch(
+                    "lines__allocations",
+                    queryset=allocations,
+                )
+            )
         )
         status = self.request.GET.get("status", "")
         if status:
@@ -83,7 +95,10 @@ class PendingReservationListView(BusinessPermissionRequiredMixin, ListView):
             commercial_request_id=OuterRef("pk"), status__in=StockReservation.ACTIVE_STATUSES
         )
         partial_reservations = active_reservations.filter(
-            status=StockReservation.Status.PARTIALLY_RESERVED
+            status__in=(
+                StockReservation.Status.PARTIALLY_RESERVED,
+                StockReservation.Status.PARTIALLY_CONSUMED,
+            )
         )
         return (
             CommercialRequest.objects.filter(status=CommercialRequest.Status.APPROVED)
@@ -112,9 +127,14 @@ class StockReservationDetailView(BusinessPermissionRequiredMixin, DetailView):
         return any(self.request.user.has_perm(item) for item in self.permission_required)
 
     def get_queryset(self):
-        allocations = StockReservationAllocation.objects.select_related(
-            "warehouse", "location", "batch", "serial_number", "stock_balance"
+        allocations = (
+            visible_stock_reservation_allocations(self.request.user)
+            .with_consumed_quantity()
+            .select_related("warehouse", "location", "batch", "serial_number", "stock_balance")
         )
+        ledger_entries = ReservationLedgerEntry.objects.filter(
+            allocation_id__in=allocations.order_by().values("pk")
+        ).select_related("actor")
         return (
             visible_stock_reservations(self.request.user)
             .select_related(
@@ -126,7 +146,7 @@ class StockReservationDetailView(BusinessPermissionRequiredMixin, DetailView):
             )
             .prefetch_related(
                 Prefetch("lines__allocations", queryset=allocations),
-                "ledger_entries__actor",
+                Prefetch("ledger_entries", queryset=ledger_entries),
                 "audit_events__actor",
             )
         )
@@ -149,7 +169,11 @@ class ReservationPreviewView(BusinessPermissionRequiredMixin, View):
         commercial_request = get_object_or_404(
             CommercialRequest, pk=pk, status=CommercialRequest.Status.APPROVED
         )
-        form = ReservationOptionsForm(request.GET or None)
+        form = ReservationOptionsForm(
+            request.GET or None,
+            actor=request.user,
+            minimum_access_level=WarehouseUserAccess.AccessLevel.VIEW,
+        )
         preview = None
         if form.is_bound and form.is_valid():
             preview = preview_stock_reservation(
@@ -175,10 +199,12 @@ class CreateReservationView(BusinessPermissionRequiredMixin, View):
     def get(self, request, pk: int) -> HttpResponse:
         commercial_request = self._request(pk)
         form = CreateReservationForm(
+            actor=request.user,
+            minimum_access_level=WarehouseUserAccess.AccessLevel.OPERATE,
             initial={
                 "expected_request_version": commercial_request.version,
                 "allow_cross_warehouse": True,
-            }
+            },
         )
         return render(
             request,
@@ -188,7 +214,11 @@ class CreateReservationView(BusinessPermissionRequiredMixin, View):
 
     def post(self, request, pk: int) -> HttpResponse:
         commercial_request = self._request(pk)
-        form = CreateReservationForm(request.POST)
+        form = CreateReservationForm(
+            request.POST,
+            actor=request.user,
+            minimum_access_level=WarehouseUserAccess.AccessLevel.OPERATE,
+        )
         if form.is_valid():
             try:
                 result = create_stock_reservation(

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Almacenes de {{ target_user.username }} · CORE ERP{% endblock %}
+{% block content %}
+<section class="container py-4">
+  <div class="d-flex justify-content-between align-items-start mb-4">
+    <div>
+      <h1 class="h3 mb-1">Almacenes de {{ target_user.display_name }}</h1>
+      <p class="text-secondary mb-0">{{ target_user.username }} · Alcance operativo asignado.</p>
+    </div>
+    <a class="btn btn-outline-secondary" href="{% url 'users:list' %}">Volver a usuarios</a>
+  </div>
+
+  {% if target_user.is_active %}
+  <form method="post" class="card card-body border-0 shadow-sm mb-4">
+    {% csrf_token %}
+    <h2 class="h5">Asignar almacén</h2>
+    {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+    <div class="row g-3 align-items-end">
+      <div class="col-md-6"><label class="form-label" for="{{ form.warehouse.id_for_label }}">{{ form.warehouse.label }}</label>{{ form.warehouse }}{{ form.warehouse.errors }}</div>
+      <div class="col-md-4"><label class="form-label" for="{{ form.access_level.id_for_label }}">{{ form.access_level.label }}</label>{{ form.access_level }}{{ form.access_level.errors }}</div>
+      <div class="col-md-2"><button class="btn btn-primary w-100" type="submit">Asignar</button></div>
+    </div>
+  </form>
+  {% else %}
+  <div class="alert alert-warning">No se pueden crear ni reactivar accesos para un usuario inactivo.</div>
+  {% endif %}
+
+  <div class="card border-0 shadow-sm">
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead><tr><th>Almacén</th><th>Nivel</th><th>Estado</th><th>Versión</th><th>Actualizado</th><th class="text-end">Acciones</th></tr></thead>
+        <tbody>
+        {% for access in accesses %}
+          <tr>
+            <td><a href="{% url 'warehouses:access' access.warehouse_id %}">{{ access.warehouse.code }}</a><br><small class="text-secondary">{{ access.warehouse.name }}</small></td>
+            <td>
+              {% if access.is_active %}
+              <form class="d-flex gap-2" method="post" action="{% url 'warehouses:access-change' access.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="expected_version" value="{{ access.version }}">
+                <input type="hidden" name="return_to" value="user">
+                <select class="form-select form-select-sm" name="access_level" aria-label="Nivel de acceso">
+                  {% for value,label in access_levels %}<option value="{{ value }}" {% if access.access_level == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                <button class="btn btn-sm btn-outline-primary" type="submit">Guardar</button>
+              </form>
+              {% else %}{{ access.get_access_level_display }}{% endif %}
+            </td>
+            <td>{% if access.is_active %}<span class="badge text-bg-success">Activo</span>{% else %}<span class="badge text-bg-secondary">Inactivo</span>{% endif %}</td>
+            <td>{{ access.version }}</td>
+            <td>{{ access.updated_at|date:"d/m/Y H:i" }}{% if access.updated_by %}<br><small class="text-secondary">{{ access.updated_by.display_name }}</small>{% endif %}</td>
+            <td class="text-end">
+              <form method="post" action="{% if access.is_active %}{% url 'warehouses:access-deactivate' access.pk %}{% else %}{% url 'warehouses:access-activate' access.pk %}{% endif %}" onsubmit="return confirm('¿Confirmas el cambio de estado del acceso?')">
+                {% csrf_token %}
+                <input type="hidden" name="expected_version" value="{{ access.version }}">
+                <input type="hidden" name="return_to" value="user">
+                <button class="btn btn-sm btn-outline-secondary" type="submit" {% if not access.is_active and not access.warehouse.is_active or not access.is_active and not target_user.is_active %}disabled title="El usuario o el almacén está inactivo"{% endif %}>{% if access.is_active %}Desactivar{% else %}Reactivar{% endif %}</button>
+              </form>
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6" class="text-center py-5 text-secondary">No hay accesos registrados.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}

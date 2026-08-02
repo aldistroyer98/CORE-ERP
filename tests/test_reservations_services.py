@@ -313,7 +313,7 @@ def test_cancel_approved_request_releases_reservation_atomically(
     ).reservation
     cancelled = cancel_commercial_request(
         request_id=request.pk,
-        actor=order_users["operator"],
+        actor=order_users["admin"],
         expected_version=request.version,
         note="Cliente retiró la solicitud",
     ).request
@@ -372,6 +372,8 @@ def test_preview_rejects_invalid_request_warehouse_and_product(
             allow_cross_warehouse=False,
             actor=order_users["warehouse_operator"],
         )
+    inventory_warehouse.allows_commercial_reservations = False
+    inventory_warehouse.save(update_fields=("allows_commercial_reservations",))
     with pytest.raises(ValidationError, match="no admite"):
         preview_stock_reservation(
             commercial_request=request.pk,

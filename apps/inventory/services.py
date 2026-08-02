@@ -10,6 +10,7 @@ from apps.audit.models import InventoryAuditEvent
 from apps.audit.services import record_inventory_event
 from apps.catalog.models import Product
 from apps.traceability.models import Batch, QualityStatus, SerialNumber
+from apps.warehouses.policies import require_warehouse_access
 
 from .models import StockBalance, StockLedgerEntry, StockMovement, StockMovementLine
 
@@ -63,6 +64,38 @@ def _authorize_movement_type(movement: StockMovement, actor, *, allow_quality_ch
         StockMovement.MovementType.ADJUSTMENT_OUT,
     } and not actor.has_perm("inventory.perform_stock_adjustment"):
         raise PermissionDenied("No tienes permiso para realizar ajustes de inventario.")
+
+
+def _require_movement_warehouse_access(movement, lines, actor, *, lock: bool) -> None:
+    is_quality_operation = movement.movement_type == StockMovement.MovementType.QUALITY_CHANGE or (
+        movement.movement_type == StockMovement.MovementType.REVERSAL
+        and movement.reverses_id
+        and movement.reverses.movement_type == StockMovement.MovementType.QUALITY_CHANGE
+    )
+    minimum_level = (
+        "MANAGE"
+        if not is_quality_operation
+        and movement.movement_type
+        in {
+            StockMovement.MovementType.ADJUSTMENT_IN,
+            StockMovement.MovementType.ADJUSTMENT_OUT,
+            StockMovement.MovementType.REVERSAL,
+        }
+        else "OPERATE"
+    )
+    warehouses = {
+        warehouse.pk: warehouse
+        for line in lines
+        for warehouse in (line.source_warehouse, line.destination_warehouse)
+        if warehouse is not None
+    }
+    for warehouse_id in sorted(warehouses):
+        require_warehouse_access(
+            actor,
+            warehouses[warehouse_id],
+            minimum_level,
+            lock=lock,
+        )
 
 
 def _key(
@@ -211,9 +244,15 @@ def _ensure_and_lock_balances(keys: list[BalanceKey]) -> dict[BalanceKey, StockB
     product_ids = sorted({key[0] for key in keys})
     batch_ids = sorted({key[3] for key in keys if key[3]})
     serial_ids = sorted({key[4] for key in keys if key[4]})
-    list(Product.objects.select_for_update().filter(pk__in=product_ids).order_by("pk"))
-    list(Batch.objects.select_for_update().filter(pk__in=batch_ids).order_by("pk"))
-    list(SerialNumber.objects.select_for_update().filter(pk__in=serial_ids).order_by("pk"))
+    list(
+        Product.objects.select_for_update(no_key=True).filter(pk__in=product_ids).order_by("pk")
+    )
+    list(Batch.objects.select_for_update(no_key=True).filter(pk__in=batch_ids).order_by("pk"))
+    list(
+        SerialNumber.objects.select_for_update(no_key=True)
+        .filter(pk__in=serial_ids)
+        .order_by("pk")
+    )
 
     for key in keys:
         lookup = {
@@ -287,6 +326,7 @@ def _post_locked(
             "destination_location",
         ).order_by("line_number", "pk")
     )
+    _require_movement_warehouse_access(movement, lines, actor, lock=True)
     specs = _validate_lines(
         movement,
         lines,
@@ -444,6 +484,12 @@ def save_stock_movement_draft(*, form, formset, actor) -> StockMovement:
             line.movement = movement
             line.full_clean()
             line.save()
+        persisted_lines = list(
+            movement.lines.select_related("source_warehouse", "destination_warehouse").order_by(
+                "pk"
+            )
+        )
+        _require_movement_warehouse_access(movement, persisted_lines, actor, lock=True)
         record_inventory_event(
             event_type,
             movement=movement,
@@ -474,6 +520,11 @@ def _reverse_stock_movement(
             )
             _require_active_actor(actor, permission)
             original = StockMovement.objects.select_for_update().get(pk=movement_id)
+            if original.lines.filter(shipment_lines__isnull=False).exists():
+                raise ValidationError(
+                    "Los movimientos de despacho reservado no admiten reversión ordinaria; "
+                    "una devolución debe ingresar mediante un flujo explícito posterior."
+                )
             if original.movement_type == StockMovement.MovementType.REVERSAL:
                 raise ValidationError("No se puede revertir una reversión.")
             if (

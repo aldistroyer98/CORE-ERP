@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Picking · CORE ERP{% endblock %}
+{% block content %}
+<section class="container-fluid container-xl py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><h1 class="h3 mb-0">{% if view.only_mine %}Mis tareas de picking{% else %}Picking{% endif %}</h1><div class="d-flex gap-2"><a class="btn btn-outline-primary" href="{% url 'fulfillment:picking-list' %}">Todas</a><a class="btn btn-primary" href="{% url 'fulfillment:picking-mine' %}">Mis tareas</a></div></div>
+  <form method="get" class="card card-body border-0 shadow-sm mb-3"><div class="row g-2"><div class="col-md-5"><label class="form-label" for="status">Estado</label><select class="form-select" id="status" name="status"><option value="">Todos</option>{% for value, label in statuses %}<option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div><div class="col-md-3 d-flex align-items-end"><button class="btn btn-outline-primary">Filtrar</button></div></div></form>
+  <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Lista</th><th>Fulfillment</th><th>Almacén</th><th>Ola</th><th>Estado</th><th>Operador</th><th>Líneas</th></tr></thead><tbody>{% for item in picking_lists %}<tr><td><a href="{% url 'fulfillment:picking-detail' item.pk %}">{{ item.picking_number }}</a></td><td>{{ item.fulfillment_order.fulfillment_number }}</td><td>{{ item.warehouse.code }}</td><td>{{ item.wave_number }}</td><td>{{ item.get_status_display }}</td><td>{{ item.assigned_to.display_name|default:"—" }}</td><td>{{ item.line_count }}</td></tr>{% empty %}<tr><td colspan="7" class="text-center py-4">No hay tareas visibles.</td></tr>{% endfor %}</tbody></table></div></div>
+  {% include "includes/pagination.html" %}
+</section>
+{% endblock %}

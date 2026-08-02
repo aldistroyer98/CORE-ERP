@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Liberar {{ commercial_request.request_number }} · CORE ERP{% endblock %}
+{% block content %}
+<section class="container py-4">
+  <div class="d-flex justify-content-between align-items-center mb-3"><div><h1 class="h3 mb-1">Liberar a almacén</h1><p class="text-secondary mb-0">{{ commercial_request.request_number }} · {{ commercial_request.customer_legal_name_snapshot|default:commercial_request.customer.legal_name }}</p></div><a class="btn btn-outline-secondary" href="{% url 'fulfillment:pending' %}">Cancelar</a></div>
+  <div class="alert alert-info">La liberación crea listas de picking por almacén. No modifica inventario ni cantidades reservadas.</div>
+  <form method="post" class="card card-body border-0 shadow-sm" onsubmit="return confirm('¿Liberar esta solicitud a almacén?')">
+    {% csrf_token %}{{ form.as_p }}
+    <div><button class="btn btn-primary" type="submit">Confirmar liberación</button></div>
+  </form>
+</section>
+{% endblock %}

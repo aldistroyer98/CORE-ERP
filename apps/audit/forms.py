@@ -161,3 +161,30 @@ class ReservationAuditFilterForm(forms.Form):
             field.widget.attrs["class"] = (
                 "form-select" if isinstance(field.widget, forms.Select) else "form-control"
             )
+
+
+class FulfillmentAuditFilterForm(forms.Form):
+    event_type = forms.ChoiceField(label="Evento", required=False, choices=())
+    actor = forms.CharField(label="Actor", required=False, max_length=150)
+    fulfillment = forms.CharField(label="Fulfillment", required=False, max_length=30)
+    shipment = forms.CharField(label="Shipment", required=False, max_length=30)
+    warehouse = forms.CharField(label="Almacén", required=False, max_length=50)
+    date_from = forms.DateField(
+        label="Desde", required=False, widget=forms.DateInput(attrs={"type": "date"})
+    )
+    date_to = forms.DateField(
+        label="Hasta", required=False, widget=forms.DateInput(attrs={"type": "date"})
+    )
+
+    def __init__(self, *args, **kwargs) -> None:
+        from .models import FulfillmentAuditEvent
+
+        super().__init__(*args, **kwargs)
+        self.fields["event_type"].choices = (
+            ("", "Todos"),
+            *FulfillmentAuditEvent.EventType.choices,
+        )
+        for field in self.fields.values():
+            field.widget.attrs["class"] = (
+                "form-select" if isinstance(field.widget, forms.Select) else "form-control"
+            )

@@ -2,7 +2,34 @@ from django.contrib import admin
 
 from apps.common.admin import ProtectedMasterAdmin
 
-from .models import Warehouse, WarehouseLocation
+from .models import Warehouse, WarehouseLocation, WarehouseUserAccess
+
+
+@admin.register(WarehouseUserAccess)
+class WarehouseUserAccessAdmin(admin.ModelAdmin):
+    list_display = ("user", "warehouse", "access_level", "is_active", "version", "updated_at")
+    list_filter = ("access_level", "is_active", "warehouse")
+    search_fields = ("user__username", "user__first_name", "user__last_name", "warehouse__code")
+    readonly_fields = (
+        "user",
+        "warehouse",
+        "access_level",
+        "is_active",
+        "version",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+    )
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
 
 
 @admin.register(Warehouse)

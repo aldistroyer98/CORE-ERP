@@ -25,12 +25,16 @@
               {% if perms.traceability.view_qualityinspection %}<a class="nav-link" href="{% url 'traceability:inspection-list' %}">Calidad</a>{% endif %}
               {% if perms.orders.view_commercialrequest %}<a class="nav-link" href="{% url 'orders:list' %}">Solicitudes</a>{% endif %}
               {% if perms.reservations.view_all_stock_reservations or perms.reservations.view_own_stock_reservation %}<a class="nav-link" href="{% url 'reservations:list' %}">Reservas</a>{% endif %}
+              {% if perms.fulfillment.view_fulfillment_orders %}<a class="nav-link" href="{% url 'fulfillment:list' %}">Fulfillment</a>{% endif %}
+              {% if perms.fulfillment.perform_picking or perms.fulfillment.view_fulfillment_orders %}<a class="nav-link" href="{% url 'fulfillment:picking-list' %}">Picking</a>{% endif %}
+              {% if perms.shipping.view_shipment %}<a class="nav-link" href="{% url 'shipping:list' %}">Despachos</a>{% endif %}
               {% if perms.users.manage_users %}<a class="nav-link" href="{% url 'users:list' %}">Gestión de usuarios</a>{% endif %}
               {% if perms.audit.view_master_data_audit %}<a class="nav-link" href="{% url 'audit:master-data-list' %}">Auditoría de datos</a>{% endif %}
               {% if perms.inventory.view_inventory_audit %}<a class="nav-link" href="{% url 'audit:inventory-list' %}">Auditoría de inventario</a>{% endif %}
               {% if perms.traceability.view_traceability_audit %}<a class="nav-link" href="{% url 'audit:traceability-list' %}">Auditoría de trazabilidad</a>{% endif %}
               {% if perms.orders.view_commercial_request_audit %}<a class="nav-link" href="{% url 'audit:commercial-request-list' %}">Auditoría comercial</a>{% endif %}
               {% if perms.reservations.view_reservation_audit %}<a class="nav-link" href="{% url 'audit:reservation-list' %}">Auditoría de reservas</a>{% endif %}
+              {% if perms.fulfillment.view_fulfillment_audit %}<a class="nav-link" href="{% url 'audit:fulfillment-list' %}">Auditoría de fulfillment</a>{% endif %}
               {% if perms.users.view_security_audit %}<a class="nav-link" href="{% url 'audit:list' %}">Auditoría de seguridad</a>{% endif %}
               {% if user.is_staff %}<a class="nav-link" href="{% url 'admin:index' %}">Administración</a>{% endif %}
               <a class="nav-link" href="{% url 'users:profile' %}">{{ user.display_name }}</a>

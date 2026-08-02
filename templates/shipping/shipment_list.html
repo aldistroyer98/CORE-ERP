@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Despachos · CORE ERP{% endblock %}
+{% block content %}
+<section class="container-fluid container-xl py-4">
+  <div class="d-flex justify-content-between align-items-center mb-3"><h1 class="h3 mb-0">Despachos</h1></div>
+  <form method="get" class="card card-body border-0 shadow-sm mb-3"><div class="row g-2">
+    <div class="col-md-4"><label class="form-label" for="status">Estado</label><select class="form-select" name="status" id="status"><option value="">Todos</option>{% for value,label in view.model.Status.choices %}<option value="{{ value }}" {% if request.GET.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <div class="col-md-4"><label class="form-label" for="warehouse">Almacén</label><input class="form-control" name="warehouse" id="warehouse" value="{{ request.GET.warehouse }}"></div>
+    <div class="col-md-4 d-flex align-items-end"><button class="btn btn-outline-primary">Filtrar</button></div>
+  </div></form>
+  <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table mb-0"><thead><tr><th>Shipment</th><th>Fulfillment</th><th>Almacén</th><th>Estado</th><th>Actualizado</th></tr></thead><tbody>
+  {% for shipment in shipments %}<tr><td><a href="{% url 'shipping:detail' shipment.pk %}">{{ shipment.shipment_number }}</a></td><td>{{ shipment.fulfillment_order.fulfillment_number }}</td><td>{{ shipment.origin_warehouse.code }}</td><td>{{ shipment.get_status_display }}</td><td>{{ shipment.updated_at|date:"d/m/Y H:i" }}</td></tr>{% empty %}<tr><td colspan="5" class="text-center py-4">No hay despachos visibles.</td></tr>{% endfor %}
+  </tbody></table></div></div>{% include "includes/pagination.html" %}
+</section>
+{% endblock %}
+

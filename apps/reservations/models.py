@@ -1,9 +1,11 @@
 from decimal import Decimal
 
+from django.apps import apps
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Q, Sum
+from django.db.models import DecimalField, OuterRef, Q, Subquery, Sum, Value
+from django.db.models.functions import Coalesce
 
 from apps.catalog.models import Product
 from apps.common.models import ActorTrackedModel, TimeStampedModel
@@ -24,10 +26,34 @@ class ProtectedReservationQuerySet(models.QuerySet):
         return super().update(**kwargs)
 
 
+class StockReservationAllocationQuerySet(ProtectedReservationQuerySet):
+    def with_consumed_quantity(self):
+        output_field = DecimalField(max_digits=20, decimal_places=6)
+        try:
+            consumption_model = apps.get_model("shipping", "ReservationConsumption")
+        except LookupError:
+            return self
+        totals = (
+            consumption_model.objects.filter(allocation_id=OuterRef("pk"))
+            .order_by()
+            .values("allocation_id")
+            .annotate(total=Sum("quantity"))
+            .values("total")[:1]
+        )
+        return self.annotate(
+            _consumed_quantity=Coalesce(
+                Subquery(totals, output_field=output_field),
+                Value(Decimal("0"), output_field=output_field),
+            )
+        )
+
+
 class StockReservation(ActorTrackedModel, TimeStampedModel):
     class Status(models.TextChoices):
         PARTIALLY_RESERVED = "PARTIALLY_RESERVED", "Parcialmente reservada"
         RESERVED = "RESERVED", "Reservada"
+        PARTIALLY_CONSUMED = "PARTIALLY_CONSUMED", "Parcialmente consumida"
+        CONSUMED = "CONSUMED", "Consumida"
         RELEASED = "RELEASED", "Liberada"
         CANCELLED = "CANCELLED", "Cancelada"
         EXPIRED = "EXPIRED", "Vencida"
@@ -36,8 +62,17 @@ class StockReservation(ActorTrackedModel, TimeStampedModel):
         FULL_ONLY = "FULL_ONLY", "Solo completa"
         ALLOW_PARTIAL = "ALLOW_PARTIAL", "Permitir parcial"
 
-    ACTIVE_STATUSES = {Status.PARTIALLY_RESERVED, Status.RESERVED}
-    TERMINAL_STATUSES = {Status.RELEASED, Status.CANCELLED, Status.EXPIRED}
+    ACTIVE_STATUSES = {
+        Status.PARTIALLY_RESERVED,
+        Status.RESERVED,
+        Status.PARTIALLY_CONSUMED,
+    }
+    TERMINAL_STATUSES = {
+        Status.CONSUMED,
+        Status.RELEASED,
+        Status.CANCELLED,
+        Status.EXPIRED,
+    }
 
     commercial_request = models.ForeignKey(
         CommercialRequest,
@@ -97,7 +132,7 @@ class StockReservation(ActorTrackedModel, TimeStampedModel):
         constraints = [
             models.UniqueConstraint(
                 fields=("commercial_request",),
-                condition=Q(status__in=("PARTIALLY_RESERVED", "RESERVED")),
+                condition=Q(status__in=("PARTIALLY_RESERVED", "RESERVED", "PARTIALLY_CONSUMED")),
                 name="reservations_one_active_per_request",
             ),
             models.CheckConstraint(
@@ -128,11 +163,19 @@ class StockReservation(ActorTrackedModel, TimeStampedModel):
 
     @property
     def total_reserved_quantity(self) -> Decimal:
-        return sum((line.reserved_quantity for line in self.lines.all()), Decimal("0"))
+        return sum((line.active_reserved_quantity for line in self.lines.all()), Decimal("0"))
+
+    @property
+    def total_consumed_quantity(self) -> Decimal:
+        return sum((line.consumed_quantity for line in self.lines.all()), Decimal("0"))
+
+    @property
+    def total_covered_quantity(self) -> Decimal:
+        return self.total_reserved_quantity + self.total_consumed_quantity
 
     @property
     def total_shortage_quantity(self) -> Decimal:
-        return max(self.total_requested_quantity - self.total_reserved_quantity, Decimal("0"))
+        return max(self.total_requested_quantity - self.total_covered_quantity, Decimal("0"))
 
     def clean(self) -> None:
         super().clean()
@@ -220,21 +263,54 @@ class StockReservationLine(models.Model):
     def __str__(self) -> str:
         return f"{self.reservation.reservation_number} · línea {self.line_number}"
 
+    def _reservation_quantities(self) -> tuple[Decimal, Decimal]:
+        cached = getattr(self, "_reservation_quantity_cache", None)
+        if cached is not None:
+            return cached
+        prefetched = getattr(self, "_prefetched_objects_cache", {}).get("allocations")
+        if prefetched is None:
+            allocations = list(self.allocations.with_consumed_quantity())
+        else:
+            allocations = list(prefetched)
+            missing_ids = [
+                item.pk for item in allocations if not hasattr(item, "_consumed_quantity")
+            ]
+            if missing_ids:
+                consumed = {
+                    item.pk: item.consumed_quantity
+                    for item in StockReservationAllocation.objects.filter(
+                        pk__in=missing_ids
+                    ).with_consumed_quantity()
+                }
+                for item in allocations:
+                    if item.pk in consumed:
+                        item._consumed_quantity = consumed[item.pk]
+        active = sum((item.active_quantity for item in allocations), Decimal("0"))
+        consumed = sum((item.consumed_quantity for item in allocations), Decimal("0"))
+        self._reservation_quantity_cache = (active, consumed)
+        return self._reservation_quantity_cache
+
+    @property
+    def active_reserved_quantity(self) -> Decimal:
+        return self._reservation_quantities()[0]
+
+    @property
+    def consumed_quantity(self) -> Decimal:
+        return self._reservation_quantities()[1]
+
     @property
     def reserved_quantity(self) -> Decimal:
-        prefetched = getattr(self, "_prefetched_objects_cache", {}).get("allocations")
-        if prefetched is not None:
-            return sum(
-                (item.quantity for item in prefetched if item.status == item.Status.ACTIVE),
-                Decimal("0"),
-            )
-        return self.allocations.filter(status=StockReservationAllocation.Status.ACTIVE).aggregate(
-            total=Sum("quantity")
-        )["total"] or Decimal("0")
+        """Compatibility alias for the active, still consumable reservation."""
+
+        return self.active_reserved_quantity
+
+    @property
+    def covered_quantity(self) -> Decimal:
+        return self.active_reserved_quantity + self.consumed_quantity
 
     @property
     def shortage_quantity(self) -> Decimal:
-        return max(self.requested_quantity_snapshot - self.reserved_quantity, Decimal("0"))
+        return max(self.requested_quantity_snapshot - self.covered_quantity, Decimal("0"))
 
     @property
     def is_fully_reserved(self) -> bool:
@@ -271,9 +347,19 @@ class StockReservationLine(models.Model):
 class StockReservationAllocation(models.Model):
     class Status(models.TextChoices):
         ACTIVE = "ACTIVE", "Activa"
+        PARTIALLY_CONSUMED = "PARTIALLY_CONSUMED", "Parcialmente consumida"
+        CONSUMED = "CONSUMED", "Consumida"
         RELEASED = "RELEASED", "Liberada"
         CANCELLED = "CANCELLED", "Cancelada"
         EXPIRED = "EXPIRED", "Vencida"
+
+    ACTIVE_STATUSES = {Status.ACTIVE, Status.PARTIALLY_CONSUMED}
+    TERMINAL_STATUSES = {
+        Status.CONSUMED,
+        Status.RELEASED,
+        Status.CANCELLED,
+        Status.EXPIRED,
+    }
 
     reservation_line = models.ForeignKey(
         StockReservationLine, related_name="allocations", on_delete=models.PROTECT
@@ -288,7 +374,7 @@ class StockReservationAllocation(models.Model):
     serial_number = models.ForeignKey(SerialNumber, null=True, blank=True, on_delete=models.PROTECT)
     quality_status = models.CharField(max_length=24, choices=QualityStatus.choices)
     quantity = models.DecimalField(max_digits=20, decimal_places=6)
-    status = models.CharField(max_length=12, choices=Status.choices, default=Status.ACTIVE)
+    status = models.CharField(max_length=24, choices=Status.choices, default=Status.ACTIVE)
     reserved_at = models.DateTimeField()
     reserved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, related_name="stock_allocations_created", on_delete=models.PROTECT
@@ -302,7 +388,7 @@ class StockReservationAllocation(models.Model):
         on_delete=models.SET_NULL,
     )
     release_reason = models.CharField(max_length=500, blank=True)
-    objects = ProtectedReservationQuerySet.as_manager()
+    objects = StockReservationAllocationQuerySet.as_manager()
 
     class Meta:
         ordering = ("reserved_at", "pk")
@@ -314,7 +400,10 @@ class StockReservationAllocation(models.Model):
             ),
             models.UniqueConstraint(
                 fields=("serial_number",),
-                condition=Q(status="ACTIVE", serial_number__isnull=False),
+                condition=Q(
+                    status__in=("ACTIVE", "PARTIALLY_CONSUMED"),
+                    serial_number__isnull=False,
+                ),
                 name="reserv_alloc_active_serial_uniq",
             ),
         ]
@@ -328,6 +417,42 @@ class StockReservationAllocation(models.Model):
 
     def __str__(self) -> str:
         return f"{self.reservation_line} · {self.quantity}"
+
+    @property
+    def consumed_quantity(self) -> Decimal:
+        annotated = getattr(self, "_consumed_quantity", None)
+        if annotated is not None:
+            return annotated
+        try:
+            consumption_model = apps.get_model("shipping", "ReservationConsumption")
+        except LookupError:
+            total = self.ledger_entries.filter(event_type="CONSUMED").aggregate(
+                total=Sum("quantity_delta")
+            )["total"] or Decimal("0")
+            return abs(total)
+        return consumption_model.objects.filter(allocation_id=self.pk).aggregate(
+            total=Sum("quantity")
+        )["total"] or Decimal("0")
+
+    @property
+    def active_quantity(self) -> Decimal:
+        if self.status not in self.ACTIVE_STATUSES:
+            return Decimal("0")
+        return max(self.quantity - self.consumed_quantity, Decimal("0"))
+
+    @property
+    def terminal_quantity(self) -> Decimal:
+        if self.status not in {
+            self.Status.RELEASED,
+            self.Status.CANCELLED,
+            self.Status.EXPIRED,
+        }:
+            return Decimal("0")
+        return max(self.quantity - self.consumed_quantity, Decimal("0"))
+
+    @property
+    def is_active_for_consumption(self) -> bool:
+        return self.status in self.ACTIVE_STATUSES and self.active_quantity > 0
 
     def clean(self) -> None:
         super().clean()
@@ -407,6 +532,7 @@ class StockReservationAllocation(models.Model):
 class ReservationLedgerEntry(models.Model):
     class EventType(models.TextChoices):
         RESERVED = "RESERVED", "Reservado"
+        CONSUMED = "CONSUMED", "Consumido"
         RELEASED = "RELEASED", "Liberado"
         CANCELLED = "CANCELLED", "Cancelado"
         EXPIRED = "EXPIRED", "Vencido"
@@ -444,7 +570,9 @@ class ReservationLedgerEntry(models.Model):
                 condition=Q(reserved_balance_after__gte=0), name="reserv_ledger_balance_nonnegative"
             ),
             models.UniqueConstraint(
-                fields=("allocation", "event_type"), name="reserv_ledger_alloc_event_uniq"
+                fields=("allocation", "event_type"),
+                condition=Q(event_type__in=("RESERVED", "RELEASED", "CANCELLED", "EXPIRED")),
+                name="reserv_ledger_alloc_terminal_uniq",
             ),
         ]
         indexes = [
@@ -460,7 +588,7 @@ class ReservationLedgerEntry(models.Model):
         if self.event_type == self.EventType.RESERVED and self.quantity_delta <= 0:
             raise ValidationError("Una reserva requiere delta positivo.")
         if self.event_type != self.EventType.RESERVED and self.quantity_delta >= 0:
-            raise ValidationError("Una liberación requiere delta negativo.")
+            raise ValidationError("Un consumo o liberación requiere delta negativo.")
         if self.allocation_id:
             if self.reservation_id != self.allocation.reservation_line.reservation_id:
                 raise ValidationError("La reserva no coincide con la asignación.")
@@ -468,8 +596,15 @@ class ReservationLedgerEntry(models.Model):
                 raise ValidationError("La línea no coincide con la asignación.")
             if self.stock_balance_id != self.allocation.stock_balance_id:
                 raise ValidationError("El saldo no coincide con la asignación.")
-            if abs(self.quantity_delta) != self.allocation.quantity:
-                raise ValidationError("El delta debe coincidir con la asignación.")
+            magnitude = abs(self.quantity_delta)
+            if self.event_type == self.EventType.RESERVED:
+                if magnitude != self.allocation.quantity:
+                    raise ValidationError("El delta debe coincidir con la asignación original.")
+            elif self.event_type == self.EventType.CONSUMED:
+                if magnitude > self.allocation.active_quantity:
+                    raise ValidationError("El consumo supera el remanente activo de la asignación.")
+            elif magnitude != self.allocation.active_quantity:
+                raise ValidationError("La liberación debe afectar exactamente el remanente activo.")
 
     def save(self, *args, **kwargs) -> None:  # noqa: DJ012
         if self.pk or not getattr(self, "_reservation_service_write", False):

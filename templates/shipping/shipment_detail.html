@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ shipment.shipment_number }} · CORE ERP{% endblock %}
+{% block content %}
+<section class="container-fluid container-xl py-4">
+  <div class="d-flex justify-content-between"><div><h1 class="h3">{{ shipment.shipment_number }}</h1><p class="text-muted">{{ shipment.fulfillment_order.fulfillment_number }} · {{ shipment.origin_warehouse.code }} · {{ shipment.get_status_display }}</p></div><a class="btn btn-outline-secondary align-self-start" href="{% url 'shipping:list' %}">Volver</a></div>
+  <div class="row g-3"><div class="col-lg-8"><div class="card border-0 shadow-sm mb-3"><div class="card-body"><h2 class="h5">Líneas preparadas</h2><div class="table-responsive"><table class="table"><thead><tr><th>Producto</th><th>Lote/serie</th><th>Cantidad</th><th>Movimiento</th></tr></thead><tbody>{% for line in shipment.lines.all %}<tr><td>{{ line.product.code }}</td><td>{% if line.batch %}{{ line.batch.code }}{% elif line.serial_number %}{{ line.serial_number.serial_number }}{% else %}—{% endif %}</td><td>{{ line.quantity }}</td><td>{{ line.stock_movement_line.movement.display_id|default:"—" }}</td></tr>{% empty %}<tr><td colspan="4">Aún no preparado.</td></tr>{% endfor %}</tbody></table></div></div></div>
+  <div class="card border-0 shadow-sm"><div class="card-body"><h2 class="h5">Evidencia</h2><ul>{% for item in shipment.delivery_evidence.all %}<li>{{ item.get_evidence_type_display }} · {{ item.uploaded_at|date:"d/m/Y H:i" }}{% if item.reference_text %} · {{ item.reference_text }}{% endif %}</li>{% empty %}<li>Sin evidencia.</li>{% endfor %}</ul><form method="post" enctype="multipart/form-data" action="{% url 'shipping:evidence' shipment.pk %}">{% csrf_token %}{{ evidence_form.as_p }}<button class="btn btn-outline-primary">Registrar evidencia</button></form></div></div></div>
+  <div class="col-lg-4"><div class="card border-0 shadow-sm"><div class="card-body"><h2 class="h5">Acciones</h2>
+  {% if shipment.status == 'DRAFT' %}<form method="post" action="{% url 'shipping:prepare' shipment.pk %}" onsubmit="return confirm('¿Preparar y congelar este Shipment?');">{% csrf_token %}{{ prepare_form.as_p }}<button class="btn btn-primary w-100 mb-2">Preparar</button></form>{% endif %}
+  {% if shipment.status == 'READY' %}<form method="post" action="{% url 'shipping:dispatch' shipment.pk %}" onsubmit="return confirm('¿Confirmar el despacho? Esta acción consume físico y reserva.');">{% csrf_token %}{{ dispatch_form.as_p }}<button class="btn btn-danger w-100 mb-2">Confirmar despacho</button></form>{% endif %}
+  {% if shipment.status == 'DISPATCHED' %}<form method="post" action="{% url 'shipping:deliver' shipment.pk %}">{% csrf_token %}{{ delivery_form.as_p }}<button class="btn btn-success w-100">Confirmar entrega</button></form>{% endif %}
+  </div></div></div></div>
+</section>
+{% endblock %}

@@ -156,8 +156,9 @@ creación, edición, asignación, fallos y consultas. Ambos son inmutables.
 
 La aprobación consulta `StockBalance.objects.allocatable()` solo para informar.
 No crea reservas, no selecciona identidades trazables y no garantiza existencia.
-CORE7 implementa la reserva en un módulo separado; CORE8 será responsable de
-picking y despacho.
+CORE7 implementa la reserva en un módulo separado; CORE8 implementa picking y
+despacho mediante dominios logísticos separados, sin ampliar los estados de la
+solicitud.
 
 ## ADR-012 — Reserva como compromiso lógico separado del kardex físico
 
@@ -182,5 +183,32 @@ movimientos ordinarios preservan `reserved_quantity` y no pueden dejar
 
 Cancelar una solicitud libera atómicamente su reserva. Las expiraciones se
 aplican solo mediante comando explícito y actor autorizado; no se introducen
-tareas externas. CORE8 deberá consumir reserva y físico con una operación
-especializada durante despacho.
+tareas externas. CORE8 consume reserva y físico con una operación especializada
+durante despacho.
+
+## ADR-013 — Fulfillment por almacén y despacho reservado especializado
+
+CORE8 introduce `WarehouseUserAccess` como alcance adicional a los permisos de
+rol. `VIEW`, `OPERATE` y `MANAGE` son acumulativos; las comprobaciones se aplican
+en QuerySets, formularios y servicios para impedir el acceso mediante IDs o URLs
+manuales. Ventas conserva consulta agregada, mientras las mutaciones físicas
+siempre requieren asignación explícita. Administrador tiene alcance global y
+Auditor solo lectura global.
+
+`apps.fulfillment` conserva liberación, olas, picking, verificación y packing.
+`apps.shipping` conserva Shipment, entrega, evidencia y
+`ReservationConsumption`. Esta separación evita convertir la solicitud comercial
+en un workflow de almacén y evita construir un segundo motor de inventario o de
+reservas.
+
+Las etapas previas a despacho solo registran intención y evidencia operativa.
+`dispatch_shipment` bloquea el grafo en orden determinista y llama a una API
+interna de inventario que exige Shipment, líneas, asignaciones y saldos ya
+validados. En una sola transacción publica `ISSUE`, reduce físico y reservado por
+la misma cantidad, escribe ambos ledgers y crea consumos inmutables. La API
+ordinaria de movimientos sigue sin poder consumir reserva.
+
+Los consumos parciales no sobrescriben la cantidad original de la asignación.
+La cobertura es consumo histórico más reserva activa; liberar, cancelar o
+expirar afecta únicamente el remanente. Entrega y cierre son estados logísticos y
+no generan cambios de stock.

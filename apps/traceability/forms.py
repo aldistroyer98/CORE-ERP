@@ -3,7 +3,8 @@ from django.db.models import Q
 
 from apps.catalog.models import Product
 from apps.common.forms import BootstrapFormMixin
-from apps.warehouses.models import Warehouse, WarehouseLocation
+from apps.warehouses.models import Warehouse, WarehouseLocation, WarehouseUserAccess
+from apps.warehouses.policies import visible_warehouses
 
 from .models import Batch, QualityInspection, SerialNumber
 
@@ -89,7 +90,7 @@ class QualityInspectionForm(BootstrapFormMixin, forms.ModelForm):
         )
         widgets = {"notes": forms.Textarea(attrs={"rows": 3})}
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, actor=None, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.fields["batch"].queryset = (
             Batch.objects.active().select_related("product").fefo_ordered()
@@ -97,11 +98,16 @@ class QualityInspectionForm(BootstrapFormMixin, forms.ModelForm):
         self.fields["serial_number"].queryset = SerialNumber.objects.active().select_related(
             "product"
         )
-        self.fields["warehouse"].queryset = Warehouse.objects.filter(is_active=True).order_by(
-            "code"
-        )
+        warehouses = Warehouse.objects.filter(is_active=True)
+        if actor is not None:
+            warehouses = visible_warehouses(
+                actor,
+                minimum_level=WarehouseUserAccess.AccessLevel.OPERATE,
+            ).filter(is_active=True)
+        self.fields["warehouse"].queryset = warehouses.order_by("code")
         self.fields["location"].queryset = WarehouseLocation.objects.filter(
-            is_active=True, warehouse__is_active=True
+            is_active=True,
+            warehouse__in=warehouses,
         ).select_related("warehouse")
         self.apply_bootstrap()
 
@@ -131,16 +137,21 @@ class FefoSuggestionForm(BootstrapFormMixin, forms.Form):
     )
     quantity = forms.DecimalField(label="Cantidad", max_digits=20, decimal_places=6, min_value=0)
 
-    def __init__(self, *args, **kwargs) -> None:
+    def __init__(self, *args, actor=None, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.fields["product"].queryset = Product.objects.filter(
             is_active=True, tracking_mode=Product.TrackingMode.BATCH
         ).order_by("code")
-        self.fields["warehouse"].queryset = Warehouse.objects.filter(is_active=True).order_by(
-            "code"
-        )
+        warehouses = Warehouse.objects.filter(is_active=True)
+        if actor is not None:
+            warehouses = visible_warehouses(
+                actor,
+                minimum_level=WarehouseUserAccess.AccessLevel.VIEW,
+            ).filter(is_active=True)
+        self.fields["warehouse"].queryset = warehouses.order_by("code")
         self.fields["location"].queryset = WarehouseLocation.objects.filter(
-            is_active=True, warehouse__is_active=True
+            is_active=True,
+            warehouse__in=warehouses,
         ).select_related("warehouse")
         self.apply_bootstrap()
 

@@ -15,14 +15,26 @@ from apps.users.constants import (
     WAREHOUSE_MANAGER_ROLE,
     WAREHOUSE_OPERATOR_ROLE,
 )
+from apps.warehouses.models import WarehouseUserAccess
 
 pytestmark = pytest.mark.django_db
 
 
-def role_user(django_user_model, role, username):
+def role_user(django_user_model, role, username, *, warehouse=None, access_level=None):
     call_command("sync_roles", verbosity=0)
     user = django_user_model.objects.create_user(username=username)
     user.groups.add(Group.objects.get(name=role))
+    if warehouse is not None:
+        access = WarehouseUserAccess(
+            user=user,
+            warehouse=warehouse,
+            access_level=access_level,
+            created_by=user,
+            updated_by=user,
+        )
+        access.full_clean()
+        access._warehouse_access_service_write = True
+        access.save()
     return user
 
 
@@ -124,7 +136,13 @@ def test_operator_creates_edits_and_posts_receipt_through_interface(
     inventory_product,
     inventory_warehouse,
 ):
-    operator = role_user(django_user_model, WAREHOUSE_OPERATOR_ROLE, "inventory-operator")
+    operator = role_user(
+        django_user_model,
+        WAREHOUSE_OPERATOR_ROLE,
+        "inventory-operator",
+        warehouse=inventory_warehouse,
+        access_level=WarehouseUserAccess.AccessLevel.OPERATE,
+    )
     client.force_login(operator)
     create_response = client.post(
         reverse("inventory:movement-create"),
@@ -164,7 +182,13 @@ def test_operator_creates_edits_and_posts_receipt_through_interface(
 def test_operator_cannot_submit_adjustment_even_when_post_is_tampered(
     client, django_user_model, inventory_product, inventory_warehouse
 ):
-    operator = role_user(django_user_model, WAREHOUSE_OPERATOR_ROLE, "no-adjust-operator")
+    operator = role_user(
+        django_user_model,
+        WAREHOUSE_OPERATOR_ROLE,
+        "no-adjust-operator",
+        warehouse=inventory_warehouse,
+        access_level=WarehouseUserAccess.AccessLevel.OPERATE,
+    )
     client.force_login(operator)
     payload = receipt_payload(inventory_product, inventory_warehouse)
     payload["movement_type"] = StockMovement.MovementType.ADJUSTMENT_IN
@@ -180,7 +204,13 @@ def test_manager_can_post_adjustment_and_reverse(
     inventory_product,
     inventory_warehouse,
 ):
-    manager = role_user(django_user_model, WAREHOUSE_MANAGER_ROLE, "inventory-manager")
+    manager = role_user(
+        django_user_model,
+        WAREHOUSE_MANAGER_ROLE,
+        "inventory-manager",
+        warehouse=inventory_warehouse,
+        access_level=WarehouseUserAccess.AccessLevel.MANAGE,
+    )
     client.force_login(manager)
     payload = receipt_payload(inventory_product, inventory_warehouse)
     payload["movement_type"] = StockMovement.MovementType.ADJUSTMENT_IN

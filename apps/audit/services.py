@@ -55,6 +55,48 @@ def sanitize_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
     return _sanitize_mapping(metadata, depth=0)
 
 
+FULFILLMENT_FORBIDDEN_FRAGMENTS = (
+    "address",
+    "direccion",
+    "dirección",
+    "postal",
+    "binary",
+    "file_content",
+    "request.post",
+)
+_OMITTED_FULFILLMENT_VALUE = object()
+
+
+def _scrub_fulfillment_value(value: Any):
+    if isinstance(value, Mapping):
+        scrubbed = {}
+        for raw_key, nested_value in value.items():
+            key = str(raw_key)
+            if any(fragment in key.lower() for fragment in FULFILLMENT_FORBIDDEN_FRAGMENTS):
+                continue
+            safe_value = _scrub_fulfillment_value(nested_value)
+            if safe_value is not _OMITTED_FULFILLMENT_VALUE:
+                scrubbed[key] = safe_value
+        return scrubbed
+    if isinstance(value, (list, tuple)):
+        return [
+            safe_value
+            for item in value
+            if (safe_value := _scrub_fulfillment_value(item)) is not _OMITTED_FULFILLMENT_VALUE
+        ]
+    if isinstance(value, (bytes, bytearray, memoryview)) or hasattr(value, "read"):
+        return _OMITTED_FULFILLMENT_VALUE
+    return value
+
+
+def sanitize_fulfillment_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Allow only compact operational references, never addresses or binary payloads."""
+    if not metadata:
+        return {}
+    safe_source = _scrub_fulfillment_value(metadata)
+    return sanitize_metadata(safe_source)
+
+
 def request_context(request: HttpRequest | None) -> dict[str, str | None]:
     if request is None:
         return {"ip_address": None, "user_agent": ""}
@@ -216,4 +258,30 @@ def record_reservation_event(
         reservation=reservation,
         commercial_request=commercial_request,
         metadata=sanitize_metadata(metadata),
+    )
+
+
+def record_fulfillment_event(
+    *,
+    event_type: str,
+    actor=None,
+    fulfillment_order=None,
+    picking_list=None,
+    shipment=None,
+    warehouse=None,
+    metadata: Mapping[str, Any] | None = None,
+):
+    """Persist mandatory fulfillment/access audit in the caller transaction."""
+    from .models import FulfillmentAuditEvent
+
+    user_model = get_user_model()
+    safe_actor = actor if isinstance(actor, user_model) and actor.pk else None
+    return FulfillmentAuditEvent.objects.create(
+        event_type=event_type,
+        actor=safe_actor,
+        fulfillment_order=fulfillment_order,
+        picking_list=picking_list,
+        shipment=shipment,
+        warehouse=warehouse,
+        metadata=sanitize_fulfillment_metadata(metadata),
     )

@@ -39,10 +39,10 @@ jobs:
 
     steps:
       - name: Descargar el repositorio
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Preparar Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -84,6 +84,9 @@ jobs:
       - name: Verificar integridad de reservas
         run: python manage.py verify_reservation_integrity
 
+      - name: Verificar integridad de fulfillment y despachos
+        run: python manage.py verify_fulfillment_integrity
+
       - name: Escanear reservas vencidas sin modificar datos
         run: python manage.py process_expired_reservations
 
@@ -101,3 +104,6 @@ jobs:
 
       - name: Ejecutar pruebas de concurrencia de reservas
         run: pytest tests/test_reservations_concurrency.py --no-cov
+
+      - name: Ejecutar pruebas de concurrencia de fulfillment y despachos
+        run: pytest tests/test_fulfillment_concurrency.py --no-cov
