@@ -195,3 +195,25 @@ def record_commercial_request_event(
         request_version=commercial_request.version,
         metadata=sanitize_metadata(metadata),
     )
+
+
+def record_reservation_event(
+    event_type: str,
+    *,
+    commercial_request,
+    reservation=None,
+    actor=None,
+    metadata: Mapping[str, Any] | None = None,
+):
+    """Persist a required, sanitized reservation audit event."""
+    from .models import ReservationAuditEvent
+
+    user_model = get_user_model()
+    safe_actor = actor if isinstance(actor, user_model) and actor.pk else None
+    return ReservationAuditEvent.objects.create(
+        event_type=event_type,
+        actor=safe_actor,
+        reservation=reservation,
+        commercial_request=commercial_request,
+        metadata=sanitize_metadata(metadata),
+    )

@@ -316,3 +316,80 @@ class CommercialRequestAuditEvent(models.Model):
     @property
     def metadata_display(self) -> str:
         return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+class ReservationAuditEvent(models.Model):
+    class EventType(models.TextChoices):
+        RESERVATION_PREVIEWED = "RESERVATION_PREVIEWED", "Propuesta consultada"
+        RESERVATION_CREATED = "RESERVATION_CREATED", "Reserva creada"
+        RESERVATION_PARTIALLY_CREATED = (
+            "RESERVATION_PARTIALLY_CREATED",
+            "Reserva parcial creada",
+        )
+        RESERVATION_COMPLETED = "RESERVATION_COMPLETED", "Reserva completada"
+        RESERVATION_TOPPED_UP = "RESERVATION_TOPPED_UP", "Reserva ampliada"
+        RESERVATION_RELEASED = "RESERVATION_RELEASED", "Reserva liberada"
+        RESERVATION_CANCELLED = "RESERVATION_CANCELLED", "Reserva cancelada"
+        RESERVATION_EXPIRED = "RESERVATION_EXPIRED", "Reserva vencida"
+        RESERVATION_REJECTED = "RESERVATION_REJECTED", "Reserva rechazada"
+        RESERVATION_STALE_VERSION_REJECTED = (
+            "RESERVATION_STALE_VERSION_REJECTED",
+            "Versión de reserva obsoleta",
+        )
+
+    created_at = models.DateTimeField("fecha", auto_now_add=True, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="actor",
+        related_name="reservation_audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    event_type = models.CharField("evento", max_length=48, choices=EventType.choices, db_index=True)
+    reservation = models.ForeignKey(
+        "reservations.StockReservation",
+        verbose_name="reserva",
+        related_name="audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    commercial_request = models.ForeignKey(
+        "orders.CommercialRequest",
+        verbose_name="solicitud comercial",
+        related_name="reservation_audit_events",
+        on_delete=models.PROTECT,
+    )
+    metadata = models.JSONField("metadatos", default=dict, blank=True)
+    objects = ImmutableAuditQuerySet.as_manager()
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        verbose_name = "evento de auditoría de reserva"
+        verbose_name_plural = "eventos de auditoría de reservas"
+        indexes = [
+            models.Index(fields=("event_type", "created_at"), name="audit_reserv_event_date"),
+            models.Index(
+                fields=("commercial_request", "created_at"), name="audit_reserv_request_date"
+            ),
+            models.Index(fields=("reservation", "created_at"), name="audit_reserv_res_date"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_event_type_display()} · {self.commercial_request.request_number}"
+
+    def save(self, *args, **kwargs) -> None:
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("Los eventos de auditoría son inmutables.")
+        from .services import sanitize_metadata
+
+        self.metadata = sanitize_metadata(self.metadata)
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Los eventos de auditoría son inmutables.")
+
+    @property
+    def metadata_display(self) -> str:
+        return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)

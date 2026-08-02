@@ -11,6 +11,7 @@ from apps.inventory.models import (
     StockMovement,
     StockMovementLine,
 )
+from apps.reservations.models import StockReservationAllocation
 from apps.traceability.models import Batch, QualityInspection, QualityStatus, SerialNumber
 
 
@@ -161,6 +162,20 @@ class Command(BaseCommand):
         ).count()
         if negative_available:
             errors.append(f"Balances con disponible negativo: {negative_available}.")
+
+        reserved_support = {
+            row["stock_balance_id"]: row["total"]
+            for row in StockReservationAllocation.objects.filter(status="ACTIVE")
+            .values("stock_balance_id")
+            .annotate(total=Sum("quantity"))
+        }
+        for balance in balances:
+            expected_reserved = reserved_support.get(balance.pk, Decimal("0"))
+            if balance.reserved_quantity != expected_reserved:
+                errors.append(
+                    f"Saldo {balance.pk} sin soporte coherente de reservas: "
+                    f"saldo={balance.reserved_quantity}, asignaciones={expected_reserved}."
+                )
 
         invalid_quality_blocking = balances.exclude(
             Q(quality_status=QualityStatus.RELEASED, blocked_quantity=0)

@@ -230,24 +230,16 @@ Los artículos serializados no pueden tener una misma serie en dos ubicaciones.
 
 Los lotes vencidos, bloqueados u observados no pueden reservarse.
 
-## 8. Estados iniciales de solicitudes
+## 8. Estados operativos separados
 
-- BORRADOR
-- ENVIADO
-- EN_VALIDACION
-- OBSERVADO
-- APROBADO
-- PENDIENTE_DE_STOCK
-- RESERVADO
-- PENDIENTE_DE_DOCUMENTOS
-- LIBERADO_A_ALMACEN
-- EN_PICKING
-- PREPARADO
-- EMBALADO
-- DESPACHADO
-- ENTREGADO
-- CERRADO
-- CANCELADO
+`CommercialRequest` conserva exclusivamente `DRAFT`, `SUBMITTED`,
+`UNDER_REVIEW`, `OBSERVED`, `APPROVED`, `REJECTED` y `CANCELLED`.
+
+`StockReservation` conserva `PARTIALLY_RESERVED`, `RESERVED`, `RELEASED`,
+`CANCELLED` y `EXPIRED`. Una solicitud aprobada puede no tener reserva, tener una
+activa o conservar solo reservas históricas terminales. Los futuros estados de
+picking y despacho pertenecerán a sus propios procesos y no se anticipan en la
+solicitud comercial.
 
 ## 9. Indicadores iniciales
 
@@ -262,7 +254,7 @@ Los lotes vencidos, bloqueados u observados no pueden reservarse.
 - Despachos realizados
 - Tiempo promedio por etapa
 
-## 10. Estado implementado hasta CORE6
+## 10. Estado implementado hasta CORE7
 
 Ya están disponibles los datos maestros, el motor de movimientos, lotes, series,
 estados de calidad, inspecciones, vencimientos, trazabilidad y sugerencia FEFO.
@@ -272,5 +264,8 @@ independientes. Las cantidades no se editan en Producto, Batch ni SerialNumber.
 CORE6 implementa solicitudes comerciales con snapshots, asignación, revisión,
 observación, corrección, aprobación, rechazo, cancelación y auditoría. Una
 aprobación no reserva stock y la disponibilidad FEFO es solo informativa. Las
-reservas comerciales se implementarán en CORE7. No existen todavía picking, despacho,
+CORE7 implementa reservas completas y parciales, top-up, FEFO, asignación serial,
+varios almacenes, liberación, cancelación y expiración con un libro lógico
+inmutable. Reservar no crea movimientos físicos y los movimientos ordinarios no
+consumen stock reservado. No existen todavía picking, despacho,
 compras, costos, valoración, facturación, contabilidad, finanzas ni SUNAT.

@@ -11,11 +11,13 @@ class Core4TraceabilityMigrationTests(TransactionTestCase):
         ("traceability", None),
         ("catalog", "0001_initial"),
         ("inventory", "0001_initial"),
+        ("warehouses", "0001_initial"),
         ("audit", "0004_inventoryauditevent_movement_and_more"),
     ]
     state_from = [
         ("catalog", "0001_initial"),
         ("inventory", "0001_initial"),
+        ("warehouses", "0001_initial"),
         ("audit", "0004_inventoryauditevent_movement_and_more"),
     ]
 

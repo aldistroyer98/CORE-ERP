@@ -6,9 +6,9 @@ médicos, reactivos, repuestos y consumibles.
 
 CORE ERP dispone de una base técnica con Django 5.2 y PostgreSQL 16,
 autenticación, roles, datos maestros y un motor transaccional de inventario con
-movimientos, lotes, series, calidad, vencimientos, saldos, FEFO, kardex y
-solicitudes comerciales. Todavía no implementa reservas, picking, despacho ni
-procesos financieros.
+movimientos, lotes, series, calidad, vencimientos, saldos, FEFO, kardex,
+solicitudes comerciales y reservas transaccionales. Todavía no implementa
+picking, despacho ni procesos financieros.
 
 ## Alcance funcional
 
@@ -230,6 +230,7 @@ apps/
   inventory/           Movimientos, saldos y kardex
   traceability/        Lotes, series, inspecciones, vencimientos y FEFO
   orders/              Solicitudes comerciales y workflow de aprobación
+  reservations/        Reservas, asignaciones exactas y libro lógico
 config/
   settings/            Configuración base y por ambiente
 requirements/          Dependencias de ejecución y desarrollo
@@ -290,8 +291,8 @@ cambios sin commit para revisión humana.
 
 ## Funcionalidades fuera de esta versión
 
-- Reservas y restricciones de acceso por almacén
-- Reservas, picking y despacho
+- Restricciones de acceso de usuarios por almacén específico
+- Picking, embalaje y despacho
 - Contabilidad, finanzas y facturación electrónica
 - Integración con SUNAT
 - Recursos humanos y aplicaciones móviles nativas
@@ -454,9 +455,9 @@ disponible = físico - reservado - bloqueado
 
 `StockBalance` es la proyección actual y rápida por producto, almacén y ubicación.
 `StockLedgerEntry` es el libro histórico y la fuente verificable de verdad. En
-reservado permanece en cero y todos los campos son internos no editables. CORE5
-incorpora bloqueos derivados del estado de calidad; las reservas llegarán en la
-Ejecución 07.
+CORE4, reservado permanecía en cero y todos los campos eran internos no
+editables. CORE5 incorporó bloqueos derivados de calidad y CORE7 habilitó las
+reservas lógicas sin mezclar sus eventos con este kardex físico.
 
 ### Operación
 
@@ -523,8 +524,9 @@ Los estados son `PENDING_INSPECTION`, `QUARANTINE`, `RELEASED`, `OBSERVED`,
 `BLOCKED`, `REJECTED` y `EXPIRED`. Solo `RELEASED` puede tener cantidad
 asignable. `available_quantity` conserva la fórmula físico menos reservado menos
 bloqueado; `allocatable_quantity` además exige producto e identidad activos y,
-para lotes, que no estén vencidos. Las reservas comerciales todavía no existen y
-`reserved_quantity` permanece en cero.
+para lotes, que no estén vencidos. En el alcance histórico de CORE5 las reservas
+todavía no existían y `reserved_quantity` permanecía en cero; CORE7 hace operativo
+ese campo conservando las mismas reglas de calidad.
 
 ### Operación por lote o serie
 
@@ -663,6 +665,60 @@ docker compose exec web python manage.py verify_commercial_requests --customer C
 docker compose exec web python manage.py verify_commercial_requests --status APPROVED
 ```
 
-CORE7 implementará reservas transaccionales. CORE8 implementará picking,
-embalaje y despacho. CORE6 no incluye precios, facturación ni ninguna función
-contable o financiera.
+## Reservas transaccionales — Ejecución 07
+
+CORE7 incorpora `apps.reservations`. Una reserva es un compromiso lógico de
+stock asociado a una `CommercialRequest` aprobada; no es una aprobación, un
+movimiento físico, picking ni despacho. Reservar incrementa
+`reserved_quantity`, reduce `available_quantity` y `allocatable_quantity`, pero
+no cambia `physical_quantity` ni crea `StockMovement` o `StockLedgerEntry`.
+
+La asignación automática admite productos sin trazabilidad, lotes y series. Los
+lotes usan FEFO real —vencimiento, fabricación y recepción antes de la
+preferencia de almacén— y las series se comprometen individualmente. Solo se
+consideran saldos `RELEASED`, activos, vigentes y ubicados en almacenes
+habilitados. `reservation_priority` ordena los almacenes; un almacén preferido
+puede restringir o desempatar la selección, y una reserva puede distribuirse
+entre varios almacenes.
+
+`FULL_ONLY` confirma todo o no modifica nada. `ALLOW_PARTIAL` conserva el faltante
+exacto y `top_up_stock_reservation` agrega nuevas asignaciones sin sustituir las
+existentes. Liberar, cancelar o expirar disminuye únicamente la cantidad
+reservada. Cancelar la solicitud libera su reserva dentro de la misma transacción.
+Las reservas vencen según `RESERVATION_DEFAULT_TTL_HOURS` (1 a 720; 24 por
+defecto); el comando de vencimiento solo informa salvo uso explícito de
+`--apply --actor`.
+
+`ReservationLedgerEntry` es el historial inmutable de compromisos lógicos y se
+mantiene separado del kardex físico. Los locks PostgreSQL de solicitud,
+identidades y balances usan orden determinista; constraints condicionales
+impiden una segunda reserva activa por solicitud y una segunda asignación activa
+de la misma serie. Los movimientos ordinarios preservan `reserved_quantity` y
+rechazan cualquier resultado donde `physical < reserved + blocked`.
+
+Rutas principales:
+
+- reservas: `/reservations/`;
+- bandeja: `/reservations/pending/`;
+- propuesta: `/orders/<id>/reservation-preview/`;
+- creación: `/orders/<id>/reserve/`;
+- detalle, top-up y liberación: `/reservations/<id>/`;
+- auditoría: `/audit/reservations/`.
+
+Comandos operativos:
+
+```powershell
+docker compose exec web python manage.py verify_reservation_integrity
+docker compose exec web python manage.py process_expired_reservations
+docker compose exec web python manage.py process_expired_reservations --apply --actor USUARIO
+```
+
+Los asesores consultan reservas propias; Operador comercial consulta propuestas;
+Operador de almacén crea reservas completas o parciales y las completa; Jefe de
+almacén además libera, procesa vencimientos y consulta auditoría; Calidad y
+Auditor consultan sin modificar; Administrador dispone de todas las capacidades.
+La autorización se aplica también en servicios y QuerySets, no solo en botones.
+
+CORE8 implementará picking, consumo especializado de reserva y despacho. CORE7
+no contiene selección manual de cantidades, costos, precios, facturación,
+contabilidad, finanzas ni SUNAT.

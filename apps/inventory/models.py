@@ -632,9 +632,6 @@ class StockBalance(models.Model):
                 name="inventory_balance_allocations_valid",
             ),
             models.CheckConstraint(
-                condition=Q(reserved_quantity=0), name="inventory_balance_reserved_zero"
-            ),
-            models.CheckConstraint(
                 condition=(
                     Q(quality_status=QualityStatus.RELEASED, blocked_quantity=0)
                     | ~Q(quality_status=QualityStatus.RELEASED)
@@ -710,8 +707,6 @@ class StockBalance(models.Model):
                     errors["serial_number"] = "La serie no pertenece al producto."
         if min(self.physical_quantity, self.reserved_quantity, self.blocked_quantity) < 0:
             errors["physical_quantity"] = "Las cantidades del saldo no pueden ser negativas."
-        if self.reserved_quantity != 0:
-            errors["reserved_quantity"] = "Las reservas todavía no están habilitadas."
         expected_blocked = (
             Decimal("0")
             if self.quality_status == QualityStatus.RELEASED

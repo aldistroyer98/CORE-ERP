@@ -118,7 +118,9 @@ class CommercialRequestDetailView(BusinessPermissionRequiredMixin, DetailView):
 
     def get_queryset(self):
         return _request_queryset(self.request.user).prefetch_related(
-            "lines__product__stock_uom", "status_history__actor"
+            "lines__product__stock_uom",
+            "status_history__actor",
+            "stock_reservations__lines__allocations__warehouse",
         )
 
     def get_context_data(self, **kwargs) -> dict:
@@ -130,6 +132,10 @@ class CommercialRequestDetailView(BusinessPermissionRequiredMixin, DetailView):
         operator = is_sales_operator(user)
         owner = instance.sales_advisor_id == user.pk
         assigned = instance.assigned_operator_id == user.pk
+        reservation_history = list(instance.stock_reservations.all())
+        active_reservation = next(
+            (item for item in reservation_history if item.status in item.ACTIVE_STATUSES), None
+        )
         context.update(
             {
                 "version_form": ExpectedVersionForm(initial=initial),
@@ -195,6 +201,8 @@ class CommercialRequestDetailView(BusinessPermissionRequiredMixin, DetailView):
                         or (instance.status == CommercialRequest.Status.APPROVED and operator)
                     )
                 ),
+                "reservation_history": reservation_history,
+                "active_reservation": active_reservation,
             }
         )
         return context

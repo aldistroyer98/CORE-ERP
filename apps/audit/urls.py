@@ -4,6 +4,7 @@ from .views import (
     CommercialRequestAuditListView,
     InventoryAuditListView,
     MasterDataAuditListView,
+    ReservationAuditListView,
     SecurityAuditDetailView,
     SecurityAuditListView,
     TraceabilityAuditListView,
@@ -12,6 +13,7 @@ from .views import (
 app_name = "audit"
 
 urlpatterns = [
+    path("audit/reservations/", ReservationAuditListView.as_view(), name="reservation-list"),
     path(
         "audit/commercial-requests/",
         CommercialRequestAuditListView.as_view(),

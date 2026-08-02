@@ -81,6 +81,12 @@ jobs:
       - name: Verificar integridad de solicitudes comerciales
         run: python manage.py verify_commercial_requests
 
+      - name: Verificar integridad de reservas
+        run: python manage.py verify_reservation_integrity
+
+      - name: Escanear reservas vencidas sin modificar datos
+        run: python manage.py process_expired_reservations
+
       - name: Ejecutar Ruff
         run: ruff check .
 
@@ -92,3 +98,6 @@ jobs:
 
       - name: Ejecutar pruebas de concurrencia comercial
         run: pytest tests/test_orders_concurrency.py --no-cov
+
+      - name: Ejecutar pruebas de concurrencia de reservas
+        run: pytest tests/test_reservations_concurrency.py --no-cov

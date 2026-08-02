@@ -130,3 +130,34 @@ class CommercialRequestAuditFilterForm(forms.Form):
             field.widget.attrs["class"] = (
                 "form-select" if isinstance(field.widget, forms.Select) else "form-control"
             )
+
+
+class ReservationAuditFilterForm(forms.Form):
+    event_type = forms.ChoiceField(label="Evento", required=False, choices=())
+    actor = forms.CharField(label="Actor", required=False, max_length=150)
+    reservation = forms.CharField(label="Reserva", required=False, max_length=30)
+    request_number = forms.CharField(label="Solicitud", required=False, max_length=30)
+    customer = forms.CharField(label="Cliente", required=False, max_length=200)
+    status = forms.ChoiceField(label="Estado", required=False, choices=())
+    date_from = forms.DateField(
+        label="Desde", required=False, widget=forms.DateInput(attrs={"type": "date"})
+    )
+    date_to = forms.DateField(
+        label="Hasta", required=False, widget=forms.DateInput(attrs={"type": "date"})
+    )
+
+    def __init__(self, *args, **kwargs) -> None:
+        from apps.reservations.models import StockReservation
+
+        from .models import ReservationAuditEvent
+
+        super().__init__(*args, **kwargs)
+        self.fields["event_type"].choices = (
+            ("", "Todos"),
+            *ReservationAuditEvent.EventType.choices,
+        )
+        self.fields["status"].choices = ("", "Todos"), *StockReservation.Status.choices
+        for field in self.fields.values():
+            field.widget.attrs["class"] = (
+                "form-select" if isinstance(field.widget, forms.Select) else "form-control"
+            )

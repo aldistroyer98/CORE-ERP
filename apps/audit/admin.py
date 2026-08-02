@@ -4,9 +4,39 @@ from .models import (
     CommercialRequestAuditEvent,
     InventoryAuditEvent,
     MasterDataAuditEvent,
+    ReservationAuditEvent,
     SecurityAuditEvent,
     TraceabilityAuditEvent,
 )
+
+
+@admin.register(ReservationAuditEvent)
+class ReservationAuditEventAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "event_type", "reservation", "commercial_request", "actor")
+    list_filter = ("event_type", "created_at")
+    search_fields = (
+        "reservation__id",
+        "commercial_request__id",
+        "commercial_request__customer_legal_name_snapshot",
+        "actor__username",
+    )
+    readonly_fields = (
+        "created_at",
+        "event_type",
+        "reservation",
+        "commercial_request",
+        "actor",
+        "metadata",
+    )
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
 
 
 @admin.register(CommercialRequestAuditEvent)

@@ -17,6 +17,8 @@ class WarehouseForm(BootstrapFormMixin, forms.ModelForm):
             "description",
             "address",
             "responsible_user",
+            "allows_commercial_reservations",
+            "reservation_priority",
         )
 
     def __init__(self, *args, **kwargs) -> None:
@@ -27,7 +29,12 @@ class WarehouseForm(BootstrapFormMixin, forms.ModelForm):
                 Q(is_active=True) | Q(pk=self.instance.responsible_user_id)
             )
         self.fields["responsible_user"].queryset = queryset.order_by("username")
+        self.fields["reservation_priority"].required = False
+        self.fields["reservation_priority"].initial = self.instance.reservation_priority or 100
         self.apply_bootstrap()
+
+    def clean_reservation_priority(self):
+        return self.cleaned_data.get("reservation_priority") or 100
 
 
 class WarehouseLocationForm(BootstrapFormMixin, forms.ModelForm):

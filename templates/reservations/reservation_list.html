@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Reservas · CORE ERP{% endblock %}
+{% block content %}
+<section class="container-fluid container-xl py-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div><h1 class="h3">Reservas de inventario</h1><p class="text-secondary mb-0">Compromisos lógicos separados del stock físico.</p></div>
+    {% if perms.reservations.preview_stock_reservation %}<a class="btn btn-primary" href="{% url 'reservations:pending' %}">Bandeja pendiente</a>{% endif %}
+  </div>
+  <form class="card card-body border-0 shadow-sm mb-3" method="get"><div class="row g-2"><div class="col-md-6"><input class="form-control" name="q" value="{{ filters.q }}" placeholder="Cliente"></div><div class="col-md-4"><select class="form-select" name="status"><option value="">Todos los estados</option>{% for value,label in statuses %}<option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div><div class="col-md-2"><button class="btn btn-outline-primary w-100">Filtrar</button></div></div></form>
+  <div class="card border-0 shadow-sm"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Reserva</th><th>Solicitud</th><th>Cliente</th><th>Asesor</th><th>Estado</th><th>Modo</th><th>Solicitado</th><th>Reservado</th><th>Faltante</th><th>Vence</th><th>Reservó</th></tr></thead><tbody>{% for item in reservations %}<tr><td><a href="{% url 'reservations:detail' item.pk %}">{{ item.reservation_number }}</a></td><td><a href="{% url 'orders:detail' item.commercial_request_id %}">{{ item.commercial_request.request_number }}</a></td><td>{{ item.commercial_request.customer_legal_name_snapshot|default:item.commercial_request.customer.legal_name }}</td><td>{{ item.commercial_request.sales_advisor.display_name }}</td><td>{{ item.get_status_display }}</td><td>{{ item.get_reservation_mode_display }}</td><td>{{ item.total_requested_quantity }}</td><td>{{ item.total_reserved_quantity }}</td><td>{{ item.total_shortage_quantity }}</td><td>{{ item.expires_at|date:"d/m/Y H:i"|default:"—" }}</td><td>{{ item.reserved_by.display_name }}</td></tr>{% empty %}<tr><td colspan="11" class="text-center py-5 text-secondary">No hay reservas.</td></tr>{% endfor %}</tbody></table></div></div>
+  {% include "includes/pagination.html" %}
+</section>
+{% endblock %}

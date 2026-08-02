@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Reservar {{ commercial_request.request_number }} · CORE ERP{% endblock %}
+{% block content %}
+<section class="container py-4"><h1 class="h3">Reservar {{ commercial_request.request_number }}</h1><p class="text-secondary">La disponibilidad se recalculará bajo lock al confirmar.</p><form method="post" class="card card-body border-0 shadow-sm">{% csrf_token %}{{ form.non_field_errors }}{% for field in form %}<div class="mb-3">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}<div><button class="btn btn-primary" type="submit">Confirmar reserva</button> <a class="btn btn-outline-secondary" href="{% url 'orders:detail' commercial_request.pk %}">Cancelar</a></div></form></section>
+{% endblock %}

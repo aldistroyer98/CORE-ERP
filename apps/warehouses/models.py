@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import Q
 from django.db.models.functions import Lower
 
 from apps.common.models import ActivatableModel, ActorTrackedModel, TimeStampedModel
@@ -39,13 +40,21 @@ class Warehouse(ActivatableModel, ActorTrackedModel, TimeStampedModel):
         blank=True,
         on_delete=models.SET_NULL,
     )
+    allows_commercial_reservations = models.BooleanField(
+        "admite reservas comerciales", default=False, db_index=True
+    )
+    reservation_priority = models.PositiveIntegerField("prioridad de reserva", default=100)
 
     class Meta:
         ordering = ("code",)
         verbose_name = "almacén"
         verbose_name_plural = "almacenes"
         constraints = [
-            models.UniqueConstraint(Lower("code"), name="warehouses_warehouse_code_ci_uniq")
+            models.UniqueConstraint(Lower("code"), name="warehouses_warehouse_code_ci_uniq"),
+            models.CheckConstraint(
+                condition=Q(reservation_priority__gte=0),
+                name="warehouses_reservation_priority_nonnegative",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -60,6 +69,31 @@ class Warehouse(ActivatableModel, ActorTrackedModel, TimeStampedModel):
             raise ValidationError(
                 {"responsible_user": "El responsable debe ser un usuario activo."}
             )
+        if self.allows_commercial_reservations and self.warehouse_kind in {
+            self.WarehouseKind.QUARANTINE,
+            self.WarehouseKind.OBSERVED,
+            self.WarehouseKind.EXPIRED,
+            self.WarehouseKind.RETURNS,
+            self.WarehouseKind.IN_TRANSIT,
+        }:
+            raise ValidationError(
+                {"allows_commercial_reservations": "Este tipo de almacén no admite reservas."}
+            )
+
+    @property
+    def can_accept_reservations(self) -> bool:
+        return bool(
+            self.is_active
+            and self.allows_commercial_reservations
+            and self.warehouse_kind
+            not in {
+                self.WarehouseKind.QUARANTINE,
+                self.WarehouseKind.OBSERVED,
+                self.WarehouseKind.EXPIRED,
+                self.WarehouseKind.RETURNS,
+                self.WarehouseKind.IN_TRANSIT,
+            }
+        )
 
     def save(self, *args, **kwargs) -> None:
         self.code = normalize_code(self.code)

@@ -305,6 +305,12 @@ def _post_locked(
         final = balance.physical_quantity + deltas[key]
         if final < 0:
             raise ValidationError("Stock insuficiente para completar la salida.")
+        final_blocked = Decimal("0") if key[5] == QualityStatus.RELEASED else final
+        if final < balance.reserved_quantity + final_blocked:
+            raise ValidationError(
+                "La operación afectaría stock reservado. Libera o consume la reserva antes de "
+                "mover estas unidades. El stock no reservado es insuficiente."
+            )
         final_quantities[key] = final
 
     serial_deltas: dict[int, Decimal] = defaultdict(lambda: Decimal("0"))
@@ -352,7 +358,6 @@ def _post_locked(
         StockBalance.objects.filter(pk=balances[key].pk).update(
             physical_quantity=final,
             blocked_quantity=blocked,
-            reserved_quantity=Decimal("0"),
             updated_at=now,
         )
     StockMovement.objects.filter(pk=movement.pk).update(

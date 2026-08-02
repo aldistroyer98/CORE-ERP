@@ -40,14 +40,17 @@ Hasta este punto no existe movimiento físico.
 
 ## 3. Reserva
 
-Pedido aprobado
-→ sistema consulta disponibilidad
-→ selecciona lotes válidos
-→ aplica FEFO
-→ crea reservas
-→ disminuye disponibilidad
+Solicitud aprobada
+→ usuario consulta una propuesta no vinculante
+→ confirma reserva completa o autoriza parcial
+→ servicio bloquea solicitud, identidades y balances
+→ recalcula disponibilidad
+→ selecciona stock liberado; lotes por FEFO o series concretas
+→ crea asignaciones y libro lógico
+→ incrementa reservado y disminuye disponibilidad
 
-La reserva no disminuye el stock físico.
+La reserva no disminuye el stock físico ni crea kardex. Una parcial conserva el
+faltante y puede completarse después sin reemplazar asignaciones existentes.
 
 ## 4. Picking
 
@@ -77,10 +80,9 @@ Pedido preparado
 
 La solicitud cambia a CANCELADO sin movimientos.
 
-En CORE6 también puede cancelarse una aprobación mediante autorización y motivo
-controlados. Como todavía no existen reservas, la cancelación no libera ni cambia
-ninguna cantidad de inventario. CORE7 deberá liberar reservas antes de completar
-esa transición cuando las incorpore.
+Una solicitud aprobada sin reserva se cancela normalmente. Si tiene reserva
+activa, CORE7 libera todas sus asignaciones y cambia ambos estados dentro de una
+sola transacción; cualquier fallo revierte la cancelación completa.
 
 ### Después de reservar
 
@@ -124,3 +126,10 @@ autorizado crea inspecciones `MARK_EXPIRED` y movimientos de calidad idempotente
 FEFO consulta únicamente stock `RELEASED`, activo y no vencido. Sugiere lotes en
 orden de vencimiento y puede repartir una cantidad entre varios, pero no reserva,
 no despacha y no modifica inventario.
+
+## 10. Expiración de reservas
+
+`process_expired_reservations` lista reservas activas vencidas sin modificar
+datos. Con `--apply --actor` usa el servicio transaccional de expiración, libera
+`reserved_quantity`, conserva asignaciones y libro, y no crea movimientos físicos.
+Su programación futura corresponde a infraestructura; CORE7 no añade Celery.

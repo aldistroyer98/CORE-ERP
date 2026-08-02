@@ -628,6 +628,16 @@ def _authorize_cancel(request: CommercialRequest, actor) -> None:
 def cancel_commercial_request(
     *, request_id: int, actor, expected_version: int, note: str
 ) -> TransitionResult:
+    def release_active_reservation(request: CommercialRequest) -> str:
+        from apps.reservations.services import cancel_stock_reservation_for_request
+
+        cancel_stock_reservation_for_request(
+            commercial_request=request,
+            actor=actor,
+            reason=note,
+        )
+        return ""
+
     return _transition(
         request_id=request_id,
         actor=actor,
@@ -646,6 +656,7 @@ def cancel_commercial_request(
         note=note,
         require_note=True,
         authorization=lambda request: _authorize_cancel(request, actor),
+        before_transition=release_active_reservation,
     )
 
 

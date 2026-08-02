@@ -35,6 +35,17 @@ def get_list_env(name: str, *, default: str = "") -> list[str]:
     return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
 
 
+def get_int_env(name: str, *, default: int, minimum: int, maximum: int) -> int:
+    raw = os.getenv(name, str(default)).strip()
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"{name} debe ser un entero.") from exc
+    if not minimum <= value <= maximum:
+        raise ImproperlyConfigured(f"{name} debe estar entre {minimum} y {maximum}.")
+    return value
+
+
 SECRET_KEY = get_env("DJANGO_SECRET_KEY", default=UNSAFE_DEVELOPMENT_SECRET_KEY)
 DEBUG = get_bool_env("DJANGO_DEBUG", default=False)
 ALLOWED_HOSTS = get_list_env("DJANGO_ALLOWED_HOSTS", default="localhost,127.0.0.1")
@@ -56,6 +67,7 @@ INSTALLED_APPS = [
     "apps.traceability.apps.TraceabilityConfig",
     "apps.inventory.apps.InventoryConfig",
     "apps.orders.apps.OrdersConfig",
+    "apps.reservations.apps.ReservationsConfig",
 ]
 
 MIDDLEWARE = [
@@ -129,6 +141,9 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 AUTH_USER_MODEL = "users.User"
+RESERVATION_DEFAULT_TTL_HOURS = get_int_env(
+    "RESERVATION_DEFAULT_TTL_HOURS", default=24, minimum=1, maximum=720
+)
 
 LOGIN_URL = "/accounts/login/"
 LOGIN_REDIRECT_URL = "/"

@@ -11,15 +11,79 @@ from .forms import (
     CommercialRequestAuditFilterForm,
     InventoryAuditFilterForm,
     MasterDataAuditFilterForm,
+    ReservationAuditFilterForm,
     TraceabilityAuditFilterForm,
 )
 from .models import (
     CommercialRequestAuditEvent,
     InventoryAuditEvent,
     MasterDataAuditEvent,
+    ReservationAuditEvent,
     SecurityAuditEvent,
     TraceabilityAuditEvent,
 )
+
+
+class ReservationAuditListView(BusinessPermissionRequiredMixin, ListView):
+    permission_required = "reservations.view_reservation_audit"
+    model = ReservationAuditEvent
+    template_name = "audit/reservation_event_list.html"
+    context_object_name = "events"
+    paginate_by = 25
+
+    def get_queryset(self):
+        queryset = ReservationAuditEvent.objects.select_related(
+            "actor", "reservation", "commercial_request__customer"
+        )
+        self.filter_form = ReservationAuditFilterForm(self.request.GET)
+        if not self.filter_form.is_valid():
+            return queryset.none()
+        filters = self.filter_form.cleaned_data
+        if filters["event_type"]:
+            queryset = queryset.filter(event_type=filters["event_type"])
+        if filters["actor"]:
+            queryset = queryset.filter(
+                Q(actor__username__icontains=filters["actor"])
+                | Q(actor__first_name__icontains=filters["actor"])
+                | Q(actor__last_name__icontains=filters["actor"])
+            )
+        for field, prefix in (("reservation", "RSV-"), ("request_number", "REQ-")):
+            if filters[field]:
+                number = filters[field].upper().removeprefix(prefix).lstrip("0") or "0"
+                target = "reservation_id" if field == "reservation" else "commercial_request_id"
+                queryset = (
+                    queryset.filter(**{target: int(number)})
+                    if number.isdigit()
+                    else queryset.none()
+                )
+        if filters["customer"]:
+            queryset = queryset.filter(
+                Q(commercial_request__customer_legal_name_snapshot__icontains=filters["customer"])
+                | Q(commercial_request__customer__legal_name__icontains=filters["customer"])
+            )
+        if filters["status"]:
+            queryset = queryset.filter(
+                Q(reservation__status=filters["status"]) | Q(metadata__status=filters["status"])
+            )
+        if filters["date_from"]:
+            queryset = queryset.filter(
+                created_at__gte=timezone.make_aware(
+                    datetime.combine(filters["date_from"], time.min)
+                )
+            )
+        if filters["date_to"]:
+            queryset = queryset.filter(
+                created_at__lte=timezone.make_aware(datetime.combine(filters["date_to"], time.max))
+            )
+        return queryset
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        params = self.request.GET.copy()
+        params.pop("page", None)
+        context["filter_form"] = self.filter_form
+        context["pagination_query"] = params.urlencode()
+        return context
 
 
 class CommercialRequestAuditListView(BusinessPermissionRequiredMixin, ListView):

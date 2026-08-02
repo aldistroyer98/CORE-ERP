@@ -12,6 +12,8 @@ WAREHOUSE_AUDIT_FIELDS = (
     "description",
     "address",
     "responsible_user",
+    "allows_commercial_reservations",
+    "reservation_priority",
     "is_active",
 )
 LOCATION_AUDIT_FIELDS = (

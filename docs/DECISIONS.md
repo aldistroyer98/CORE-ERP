@@ -156,4 +156,31 @@ creación, edición, asignación, fallos y consultas. Ambos son inmutables.
 
 La aprobación consulta `StockBalance.objects.allocatable()` solo para informar.
 No crea reservas, no selecciona identidades trazables y no garantiza existencia.
-CORE7 será responsable de reservar; CORE8, de picking y despacho.
+CORE7 implementa la reserva en un módulo separado; CORE8 será responsable de
+picking y despacho.
+
+## ADR-012 — Reserva como compromiso lógico separado del kardex físico
+
+CORE7 representa cada compromiso mediante `StockReservation`, líneas que copian
+la solicitud aprobada y asignaciones exactas a `StockBalance`. Solo puede existir
+una reserva activa por solicitud, aunque se conserva cualquier historial
+terminal. Una reserva puede ser completa o parcial; el top-up agrega asignaciones
+sin reemplazar las existentes.
+
+`StockBalance` continúa siendo una proyección. `reserved_quantity` se sincroniza
+con asignaciones activas y nunca se recalcula desde movimientos físicos.
+`ReservationLedgerEntry` conserva deltas lógicos inmutables y no se mezcla con
+`StockLedgerEntry`, que conserva exclusivamente cambios físicos. Reservar o
+liberar no crea movimiento ni kardex físico.
+
+La asignación usa únicamente stock `RELEASED`, activo y vigente. Lotes siguen
+FEFO antes de preferencias de almacén; series se seleccionan individualmente.
+Locks PostgreSQL en orden determinista y constraints condicionales impiden
+sobreasignación, doble reserva de solicitud y doble reserva de serie. Los
+movimientos ordinarios preservan `reserved_quantity` y no pueden dejar
+`physical_quantity < reserved_quantity + blocked_quantity`.
+
+Cancelar una solicitud libera atómicamente su reserva. Las expiraciones se
+aplican solo mediante comando explícito y actor autorizado; no se introducen
+tareas externas. CORE8 deberá consumir reserva y físico con una operación
+especializada durante despacho.

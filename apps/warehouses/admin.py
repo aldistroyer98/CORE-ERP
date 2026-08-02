@@ -12,9 +12,11 @@ class WarehouseAdmin(ProtectedMasterAdmin):
         "name",
         "warehouse_kind",
         "responsible_user",
+        "allows_commercial_reservations",
+        "reservation_priority",
         "is_active",
     )
-    list_filter = ("warehouse_kind", "is_active")
+    list_filter = ("warehouse_kind", "allows_commercial_reservations", "is_active")
     search_fields = ("code", "name", "address")
     autocomplete_fields = ("responsible_user",)
     fieldsets = (
@@ -28,6 +30,8 @@ class WarehouseAdmin(ProtectedMasterAdmin):
                     "description",
                     "address",
                     "responsible_user",
+                    "allows_commercial_reservations",
+                    "reservation_priority",
                 )
             },
         ),

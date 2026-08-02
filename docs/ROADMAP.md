@@ -147,6 +147,10 @@ observarla o rechazarla, con snapshots, historial y auditoría inmutables.
 
 ## Fase 5 — Reservas
 
+**Estado implementado:** CORE7 completa la fase con reservas completas y
+parciales, top-up, FEFO, series, varios almacenes, liberación, cancelación,
+expiración, auditoría e integridad concurrente.
+
 ### Funcionalidades
 
 - Validación de disponibilidad
@@ -156,6 +160,8 @@ observarla o rechazarla, con snapshots, historial y auditoría inmutables.
 - Selección FEFO
 - Protección contra concurrencia
 - Prevención de stock negativo
+- Libro inmutable de reservas
+- Expiración explícita y cancelación atómica
 
 ### Módulos
 
