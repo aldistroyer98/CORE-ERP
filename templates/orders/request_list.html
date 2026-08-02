@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Solicitudes comerciales · CORE ERP{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div><h1 class="h2 mb-1">Solicitudes comerciales</h1><p class="text-secondary mb-0">Seguimiento comercial sin reservas ni movimientos de inventario.</p></div>
+    {% if perms.orders.create_commercial_request %}<a class="btn btn-primary" href="{% url 'orders:create' %}">Nueva solicitud</a>{% endif %}
+  </div>
+  <div class="nav nav-pills mb-3">
+    <a class="nav-link{% if list_mode == 'all' %} active{% endif %}" href="{% url 'orders:list' %}">Visibles</a>
+    {% if perms.orders.view_own_commercial_request %}<a class="nav-link{% if list_mode == 'mine' %} active{% endif %}" href="{% url 'orders:mine' %}">Mis solicitudes</a>{% endif %}
+    {% if perms.orders.review_commercial_request %}<a class="nav-link{% if list_mode == 'review' %} active{% endif %}" href="{% url 'orders:review' %}">Bandeja de revisión</a>{% endif %}
+  </div>
+  <form method="get" class="card card-body shadow-sm border-0 mb-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-lg-5"><label class="form-label" for="q">Buscar</label><input class="form-control" id="q" name="q" value="{{ filters.q }}" placeholder="Número, cliente o documento"></div>
+      <div class="col-md-3"><label class="form-label" for="status">Estado</label><select class="form-select" id="status" name="status"><option value="">Todos</option>{% for value,label in statuses %}<option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="col-md-2"><label class="form-label" for="priority">Prioridad</label><select class="form-select" id="priority" name="priority"><option value="">Todas</option>{% for value,label in priorities %}<option value="{{ value }}"{% if filters.priority == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+      <div class="col-md-2"><button class="btn btn-outline-primary w-100" type="submit">Filtrar</button></div>
+    </div>
+  </form>
+  <div class="table-responsive bg-white rounded shadow-sm">
+    <table class="table table-hover align-middle mb-0">
+      <thead><tr><th>Solicitud</th><th>Cliente</th><th>Estado</th><th>Prioridad</th><th>Asesor</th><th>Operador</th><th>Líneas</th><th>Fecha requerida</th></tr></thead>
+      <tbody>{% for item in commercial_requests %}<tr>
+        <td><a href="{% url 'orders:detail' item.pk %}">{{ item.request_number }}</a><div class="small text-secondary">v{{ item.version }}</div></td>
+        <td>{{ item.customer.legal_name }}<div class="small text-secondary">{{ item.customer.document_number }}</div></td>
+        <td><span class="badge text-bg-light">{{ item.get_status_display }}</span></td><td>{{ item.get_priority_display }}</td>
+        <td>{{ item.sales_advisor.display_name }}</td><td>{{ item.assigned_operator.display_name|default:"Sin asignar" }}</td><td>{{ item.line_count }}</td><td>{{ item.requested_delivery_date|date:"d/m/Y" }}</td>
+      </tr>{% empty %}<tr><td colspan="8" class="text-center text-secondary py-4">No hay solicitudes para los filtros seleccionados.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  {% include "includes/pagination.html" %}
+</div>
+{% endblock %}

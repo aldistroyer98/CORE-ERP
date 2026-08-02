@@ -23,10 +23,12 @@
               {% if perms.inventory.view_stock %}<a class="nav-link" href="{% url 'inventory:dashboard' %}">Inventario</a>{% endif %}
               {% if perms.traceability.view_batch_traceability %}<a class="nav-link" href="{% url 'traceability:dashboard' %}">Trazabilidad</a>{% endif %}
               {% if perms.traceability.view_qualityinspection %}<a class="nav-link" href="{% url 'traceability:inspection-list' %}">Calidad</a>{% endif %}
+              {% if perms.orders.view_commercialrequest %}<a class="nav-link" href="{% url 'orders:list' %}">Solicitudes</a>{% endif %}
               {% if perms.users.manage_users %}<a class="nav-link" href="{% url 'users:list' %}">Gestión de usuarios</a>{% endif %}
               {% if perms.audit.view_master_data_audit %}<a class="nav-link" href="{% url 'audit:master-data-list' %}">Auditoría de datos</a>{% endif %}
               {% if perms.inventory.view_inventory_audit %}<a class="nav-link" href="{% url 'audit:inventory-list' %}">Auditoría de inventario</a>{% endif %}
               {% if perms.traceability.view_traceability_audit %}<a class="nav-link" href="{% url 'audit:traceability-list' %}">Auditoría de trazabilidad</a>{% endif %}
+              {% if perms.orders.view_commercial_request_audit %}<a class="nav-link" href="{% url 'audit:commercial-request-list' %}">Auditoría comercial</a>{% endif %}
               {% if perms.users.view_security_audit %}<a class="nav-link" href="{% url 'audit:list' %}">Auditoría de seguridad</a>{% endif %}
               {% if user.is_staff %}<a class="nav-link" href="{% url 'admin:index' %}">Administración</a>{% endif %}
               <a class="nav-link" href="{% url 'users:profile' %}">{{ user.display_name }}</a>

@@ -13,8 +13,6 @@ def home(request: HttpRequest) -> HttpResponse:
         "home.html",
         {
             "future_areas": [
-                "Lotes y series",
-                "Solicitudes",
                 "Reservas",
                 "Picking",
                 "Despacho",

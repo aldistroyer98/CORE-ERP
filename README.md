@@ -6,8 +6,9 @@ médicos, reactivos, repuestos y consumibles.
 
 CORE ERP dispone de una base técnica con Django 5.2 y PostgreSQL 16,
 autenticación, roles, datos maestros y un motor transaccional de inventario con
-movimientos, lotes, series, calidad, vencimientos, saldos, FEFO y kardex. Todavía
-no implementa solicitudes, reservas, picking, despacho ni procesos financieros.
+movimientos, lotes, series, calidad, vencimientos, saldos, FEFO, kardex y
+solicitudes comerciales. Todavía no implementa reservas, picking, despacho ni
+procesos financieros.
 
 ## Alcance funcional
 
@@ -228,6 +229,7 @@ apps/
   warehouses/          Almacenes y ubicaciones
   inventory/           Movimientos, saldos y kardex
   traceability/        Lotes, series, inspecciones, vencimientos y FEFO
+  orders/              Solicitudes comerciales y workflow de aprobación
 config/
   settings/            Configuración base y por ambiente
 requirements/          Dependencias de ejecución y desarrollo
@@ -289,7 +291,7 @@ cambios sin commit para revisión humana.
 ## Funcionalidades fuera de esta versión
 
 - Reservas y restricciones de acceso por almacén
-- Solicitudes, reservas, picking y despacho
+- Reservas, picking y despacho
 - Contabilidad, finanzas y facturación electrónica
 - Integración con SUNAT
 - Recursos humanos y aplicaciones móviles nativas
@@ -322,7 +324,7 @@ roles son:
 `Administrador del sistema` recibe `manage_users`, `assign_roles` y la gestión
 completa de datos maestros. `Auditor` recibe consulta de auditoría de seguridad,
 auditoría de datos maestros y de todos los maestros, sin permisos de mutación.
-Los permisos de inventario y pedidos se crearán cuando existan esos módulos.
+Los permisos de inventario y solicitudes se sincronizan con esos módulos.
 
 ### Preparar el primer administrador empresarial
 
@@ -406,8 +408,8 @@ por lote o serie, pero esta ejecución no crea lotes, series ni existencias.
 
 Para registrar un cliente se requiere un documento válido. Cada cliente puede
 tener varios contactos y direcciones, pero solo un contacto principal activo y
-una dirección principal de entrega activa. La dirección seleccionada se copiará
-históricamente al pedido en la Ejecución 06; esa copia aún no existe.
+una dirección principal de entrega activa. La dirección seleccionada se copia
+históricamente a la solicitud cuando se envía o reenvía.
 
 Un almacén representa un espacio operativo y una ubicación identifica una
 posición física dentro de él. Las clasificaciones `QUARANTINE`, `OBSERVED` y
@@ -594,6 +596,73 @@ Rutas principales: `/traceability/`, `/traceability/batches/`,
 `/traceability/serials/`, `/traceability/fefo/`, `/quality/inspections/` y
 `/audit/traceability/`.
 
-CORE5 no incluye pedidos —previstos para CORE6— ni reservas comerciales
+CORE5 no incluye solicitudes —incorporadas por CORE6— ni reservas comerciales
 —previstas para CORE7—. Tampoco incluye compras, costos, valoración, precios,
 impuestos, facturación, contabilidad, finanzas ni SUNAT.
+
+## Solicitudes comerciales — Ejecución 06
+
+CORE6 incorpora `apps.orders`. Una `CommercialRequest` expresa una necesidad
+comercial revisable; no es una venta, una reserva, un movimiento de inventario ni
+un despacho. No contiene precios, costos, descuentos, impuestos, monedas o datos
+de facturación.
+
+### Flujo y snapshots
+
+Los estados son `DRAFT`, `SUBMITTED`, `UNDER_REVIEW`, `OBSERVED`, `APPROVED`,
+`REJECTED` y `CANCELLED`. Las transiciones permitidas son:
+
+```text
+DRAFT -> SUBMITTED -> UNDER_REVIEW -> APPROVED
+                              |-----> REJECTED
+                              |-----> OBSERVED -> SUBMITTED
+DRAFT | SUBMITTED | UNDER_REVIEW | OBSERVED | APPROVED -> CANCELLED
+```
+
+Al enviar se copian a campos históricos los datos identificadores del cliente,
+la dirección, el contacto, el producto y la unidad. Una observación vuelve a
+habilitar la corrección; el reenvío refresca los snapshots. Los cambios
+posteriores en datos maestros no reescriben la solicitud revisada.
+
+Cada operación usa una transacción, bloqueo `select_for_update` y un número de
+versión esperado. El historial conserva cambios de estado; la auditoría separada
+conserva acciones, rechazos por concurrencia y consultas de disponibilidad. Los
+dos registros son inmutables.
+
+### Roles y operación
+
+- Asesor comercial: crea, consulta y edita sus borradores u observadas, envía,
+  reenvía y cancela cuando corresponde.
+- Operador comercial: consulta todas, asigna responsables, revisa, observa,
+  aprueba, rechaza y cancela dentro del workflow.
+- Operador y Jefe de almacén: consultan solicitudes aprobadas; el Jefe también
+  consulta disponibilidad informativa.
+- Auditor: consulta solicitudes, historial y auditoría sin modificar.
+- Administrador: opera todas las acciones autorizadas por el workflow.
+- Calidad: no recibe permisos comerciales en esta fase.
+
+Rutas principales:
+
+- Solicitudes visibles: `/orders/`
+- Solicitudes propias: `/orders/mine/`
+- Bandeja comercial: `/orders/review/`
+- Nueva solicitud: `/orders/new/`
+- Auditoría comercial: `/audit/commercial-requests/`
+
+La disponibilidad usa únicamente saldos `allocatable`, agrupa por almacén y
+muestra lotes en orden FEFO. Es informativa: no reserva, no bloquea, no selecciona
+lotes o series y no crea movimientos. Por ello una aprobación puede conservar
+una advertencia de faltante sin quedar bloqueada.
+
+Verifica la integridad sin corregir datos:
+
+```powershell
+docker compose exec web python manage.py verify_commercial_requests
+docker compose exec web python manage.py verify_commercial_requests --request 1
+docker compose exec web python manage.py verify_commercial_requests --customer CODIGO
+docker compose exec web python manage.py verify_commercial_requests --status APPROVED
+```
+
+CORE7 implementará reservas transaccionales. CORE8 implementará picking,
+embalaje y despacho. CORE6 no incluye precios, facturación ni ninguna función
+contable o financiera.

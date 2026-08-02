@@ -8,16 +8,83 @@ from apps.common.mixins import BusinessPermissionRequiredMixin
 
 from .forms import (
     AuditFilterForm,
+    CommercialRequestAuditFilterForm,
     InventoryAuditFilterForm,
     MasterDataAuditFilterForm,
     TraceabilityAuditFilterForm,
 )
 from .models import (
+    CommercialRequestAuditEvent,
     InventoryAuditEvent,
     MasterDataAuditEvent,
     SecurityAuditEvent,
     TraceabilityAuditEvent,
 )
+
+
+class CommercialRequestAuditListView(BusinessPermissionRequiredMixin, ListView):
+    permission_required = "orders.view_commercial_request_audit"
+    model = CommercialRequestAuditEvent
+    template_name = "audit/commercial_request_event_list.html"
+    context_object_name = "events"
+    paginate_by = 25
+
+    def get_queryset(self):
+        queryset = CommercialRequestAuditEvent.objects.select_related(
+            "actor", "commercial_request__customer"
+        )
+        self.filter_form = CommercialRequestAuditFilterForm(self.request.GET)
+        if not self.filter_form.is_valid():
+            return queryset.none()
+        filters = self.filter_form.cleaned_data
+        if filters["event_type"]:
+            queryset = queryset.filter(event_type=filters["event_type"])
+        if filters["actor"]:
+            queryset = queryset.filter(
+                Q(actor__username__icontains=filters["actor"])
+                | Q(actor__first_name__icontains=filters["actor"])
+                | Q(actor__last_name__icontains=filters["actor"])
+            )
+        if filters["request_number"]:
+            number = filters["request_number"].upper().removeprefix("REQ-").lstrip("0") or "0"
+            queryset = (
+                queryset.filter(commercial_request_id=int(number))
+                if number.isdigit()
+                else queryset.none()
+            )
+        if filters["customer"]:
+            queryset = queryset.filter(
+                Q(commercial_request__customer_legal_name_snapshot__icontains=filters["customer"])
+                | Q(
+                    commercial_request__customer_document_number_snapshot__icontains=filters[
+                        "customer"
+                    ]
+                )
+            )
+        if filters["status"]:
+            queryset = queryset.filter(
+                Q(metadata__from_status=filters["status"])
+                | Q(metadata__to_status=filters["status"])
+            )
+        if filters["date_from"]:
+            queryset = queryset.filter(
+                created_at__gte=timezone.make_aware(
+                    datetime.combine(filters["date_from"], time.min)
+                )
+            )
+        if filters["date_to"]:
+            queryset = queryset.filter(
+                created_at__lte=timezone.make_aware(datetime.combine(filters["date_to"], time.max))
+            )
+        return queryset
+
+    def get_context_data(self, **kwargs) -> dict:
+        context = super().get_context_data(**kwargs)
+        params = self.request.GET.copy()
+        params.pop("page", None)
+        context["filter_form"] = self.filter_form
+        context["pagination_query"] = params.urlencode()
+        return context
 
 
 class SecurityAuditListView(BusinessPermissionRequiredMixin, ListView):

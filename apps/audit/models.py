@@ -249,3 +249,70 @@ class TraceabilityAuditEvent(models.Model):
     @property
     def metadata_display(self) -> str:
         return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+class CommercialRequestAuditEvent(models.Model):
+    class EventType(models.TextChoices):
+        REQUEST_CREATED = "REQUEST_CREATED", "Solicitud creada"
+        REQUEST_UPDATED = "REQUEST_UPDATED", "Solicitud actualizada"
+        REQUEST_SUBMITTED = "REQUEST_SUBMITTED", "Solicitud enviada"
+        REQUEST_ASSIGNED = "REQUEST_ASSIGNED", "Solicitud asignada"
+        REVIEW_STARTED = "REVIEW_STARTED", "Revisión iniciada"
+        REQUEST_OBSERVED = "REQUEST_OBSERVED", "Solicitud observada"
+        REQUEST_RESUBMITTED = "REQUEST_RESUBMITTED", "Solicitud reenviada"
+        REQUEST_APPROVED = "REQUEST_APPROVED", "Solicitud aprobada"
+        REQUEST_REJECTED = "REQUEST_REJECTED", "Solicitud rechazada"
+        REQUEST_CANCELLED = "REQUEST_CANCELLED", "Solicitud cancelada"
+        STALE_UPDATE_REJECTED = "STALE_UPDATE_REJECTED", "Actualización obsoleta rechazada"
+        TRANSITION_REJECTED = "TRANSITION_REJECTED", "Transición rechazada"
+        AVAILABILITY_VIEWED = "AVAILABILITY_VIEWED", "Disponibilidad consultada"
+
+    created_at = models.DateTimeField("fecha", auto_now_add=True, db_index=True)
+    event_type = models.CharField("evento", max_length=40, choices=EventType.choices, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="actor",
+        related_name="commercial_request_audit_events",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    commercial_request = models.ForeignKey(
+        "orders.CommercialRequest",
+        verbose_name="solicitud comercial",
+        related_name="audit_events",
+        on_delete=models.PROTECT,
+    )
+    request_version = models.PositiveIntegerField("versión observada")
+    metadata = models.JSONField("metadatos", default=dict, blank=True)
+    objects = ImmutableAuditQuerySet.as_manager()
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        verbose_name = "evento de auditoría de solicitud comercial"
+        verbose_name_plural = "eventos de auditoría de solicitudes comerciales"
+        indexes = [
+            models.Index(
+                fields=("commercial_request", "created_at"),
+                name="audit_order_request_date_idx",
+            ),
+            models.Index(fields=("event_type", "created_at"), name="audit_order_event_date_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_event_type_display()} · {self.commercial_request.request_number}"
+
+    def save(self, *args, **kwargs) -> None:
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("Los eventos de auditoría son inmutables.")
+        from .services import sanitize_metadata
+
+        self.metadata = sanitize_metadata(self.metadata)
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Los eventos de auditoría son inmutables.")
+
+    @property
+    def metadata_display(self) -> str:
+        return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)

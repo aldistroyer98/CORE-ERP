@@ -137,3 +137,23 @@ FEFO es una consulta determinista que ordena por vencimiento, fabricación,
 recepción, código y PK. Sugiere cantidades sin reservar ni modificar stock. Los
 vencimientos se detectan por fecha local; su aplicación explícita usa inspecciones
 `MARK_EXPIRED`, no actualizaciones directas de saldo.
+
+## ADR-011 — Solicitud comercial separada de reserva y despacho
+
+CORE6 usa `CommercialRequest`, no `SalesOrder`, porque registra una necesidad
+comercial aún no reservada, facturada ni despachada. El modelo no contiene datos
+de precios, costos, impuestos, monedas o facturación.
+
+Al enviar y reenviar se crean snapshots explícitos del cliente, dirección,
+contacto, producto y unidad. Los datos maestros siguen referenciados para validar
+relaciones, pero un cambio posterior no reescribe la evidencia revisada.
+
+Las transiciones se ejecutan en `transaction.atomic`, bloquean la cabecera con
+`select_for_update` y comparan `expected_version`. Una operación ya aplicada es
+idempotente; una versión obsoleta se rechaza y audita. El historial representa
+exclusivamente cambios de estado, mientras la auditoría registra también
+creación, edición, asignación, fallos y consultas. Ambos son inmutables.
+
+La aprobación consulta `StockBalance.objects.allocatable()` solo para informar.
+No crea reservas, no selecciona identidades trazables y no garantiza existencia.
+CORE7 será responsable de reservar; CORE8, de picking y despacho.

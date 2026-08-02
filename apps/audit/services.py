@@ -174,3 +174,24 @@ def record_traceability_event(
     except Exception:
         logger.exception("No se pudo registrar un evento de auditoría de trazabilidad.")
         return None
+
+
+def record_commercial_request_event(
+    event_type: str,
+    *,
+    commercial_request,
+    actor=None,
+    metadata: Mapping[str, Any] | None = None,
+):
+    """Persist a required immutable event for the commercial workflow."""
+    from .models import CommercialRequestAuditEvent
+
+    user_model = get_user_model()
+    safe_actor = actor if isinstance(actor, user_model) and actor.pk else None
+    return CommercialRequestAuditEvent.objects.create(
+        event_type=event_type,
+        actor=safe_actor,
+        commercial_request=commercial_request,
+        request_version=commercial_request.version,
+        metadata=sanitize_metadata(metadata),
+    )

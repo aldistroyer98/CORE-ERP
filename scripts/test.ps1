@@ -12,6 +12,12 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 docker compose exec web python manage.py sync_roles
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+docker compose exec web python manage.py sync_roles
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+docker compose exec web python manage.py seed_reference_data
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 docker compose exec web python manage.py seed_reference_data
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -21,10 +27,16 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 docker compose exec web python manage.py process_expired_batches
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+docker compose exec web python manage.py verify_commercial_requests
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 docker compose exec web ruff check .
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 docker compose exec web ruff format --check .
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+docker compose exec -e DJANGO_SETTINGS_MODULE=config.settings.test web pytest tests/test_orders_concurrency.py --no-cov
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 docker compose exec -e DJANGO_SETTINGS_MODULE=config.settings.test web pytest

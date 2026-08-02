@@ -72,6 +72,7 @@ def test_audit_has_no_mutation_routes():
         "master-data-list",
         "inventory-list",
         "traceability-list",
+        "commercial-request-list",
     }
     assert not {name for name in route_names if "create" in name or "delete" in name}
 

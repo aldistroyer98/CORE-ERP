@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     "apps.warehouses.apps.WarehousesConfig",
     "apps.traceability.apps.TraceabilityConfig",
     "apps.inventory.apps.InventoryConfig",
+    "apps.orders.apps.OrdersConfig",
 ]
 
 MIDDLEWARE = [

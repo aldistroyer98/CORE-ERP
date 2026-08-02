@@ -26,8 +26,15 @@ Asesor crea borrador
 → selecciona dirección
 → agrega productos
 → envía solicitud
-→ operador comercial valida
+→ se congelan snapshots
+→ operador comercial se asigna o es asignado
+→ inicia revisión
 → aprueba, observa o rechaza
+
+Una solicitud observada vuelve al asesor para corregir y reenviar. El reenvío
+refresca los snapshots. Cada transición bloquea la cabecera, valida la versión
+esperada y agrega historial y auditoría. Una aprobación con stock insuficiente
+puede mostrar advertencia, pero no reserva, bloquea ni mueve inventario.
 
 Hasta este punto no existe movimiento físico.
 
@@ -69,6 +76,11 @@ Pedido preparado
 ### Antes de reservar
 
 La solicitud cambia a CANCELADO sin movimientos.
+
+En CORE6 también puede cancelarse una aprobación mediante autorización y motivo
+controlados. Como todavía no existen reservas, la cancelación no libera ni cambia
+ninguna cantidad de inventario. CORE7 deberá liberar reservas antes de completar
+esa transición cuando las incorpore.
 
 ### Después de reservar
 

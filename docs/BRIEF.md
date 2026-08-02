@@ -262,13 +262,15 @@ Los lotes vencidos, bloqueados u observados no pueden reservarse.
 - Despachos realizados
 - Tiempo promedio por etapa
 
-## 10. Estado implementado hasta CORE5
+## 10. Estado implementado hasta CORE6
 
 Ya están disponibles los datos maestros, el motor de movimientos, lotes, series,
 estados de calidad, inspecciones, vencimientos, trazabilidad y sugerencia FEFO.
 Solo `RELEASED` es asignable; la ubicación física y la calidad son dimensiones
 independientes. Las cantidades no se editan en Producto, Batch ni SerialNumber.
 
-Las solicitudes y pedidos se implementarán en CORE6 y las reservas comerciales
-en CORE7. FEFO actualmente solo sugiere. No existen todavía picking, despacho,
+CORE6 implementa solicitudes comerciales con snapshots, asignación, revisión,
+observación, corrección, aprobación, rechazo, cancelación y auditoría. Una
+aprobación no reserva stock y la disponibilidad FEFO es solo informativa. Las
+reservas comerciales se implementarán en CORE7. No existen todavía picking, despacho,
 compras, costos, valoración, facturación, contabilidad, finanzas ni SUNAT.

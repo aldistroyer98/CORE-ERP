@@ -119,6 +119,8 @@ Cada movimiento conserva usuario, fecha, producto, almacén y documento.
 
 ## Fase 4 — Solicitudes comerciales
 
+**Estado:** implementada como Ejecución 06. La aprobación no reserva stock.
+
 ### Funcionalidades
 
 - Crear solicitud
@@ -135,13 +137,11 @@ Cada movimiento conserva usuario, fecha, producto, almacén y documento.
 ### Módulos
 
 - orders
-- workflows
-- notifications
 
 ### Criterio de finalización
 
 Un asesor crea una solicitud y un operador comercial puede aprobarla,
-observarla o rechazarla.
+observarla o rechazarla, con snapshots, historial y auditoría inmutables.
 
 ---
 

@@ -4,8 +4,19 @@ from decimal import Decimal
 import pytest
 
 from apps.catalog.models import Product, ProductCategory, UnitOfMeasure
+from apps.customers.models import Customer, CustomerAddress, CustomerContact
 from apps.inventory.models import StockMovement, StockMovementLine
 from apps.traceability.models import Batch, SerialNumber
+from apps.users.constants import (
+    AUDITOR_ROLE,
+    QUALITY_ROLE,
+    SALES_ADVISOR_ROLE,
+    SALES_OPERATOR_ROLE,
+    SYSTEM_ADMIN_ROLE,
+    WAREHOUSE_MANAGER_ROLE,
+    WAREHOUSE_OPERATOR_ROLE,
+)
+from apps.users.roles import sync_canonical_roles
 from apps.warehouses.models import Warehouse, WarehouseLocation
 
 
@@ -143,5 +154,99 @@ def movement_factory(inventory_actor, inventory_product):
             destination_location=destination_location,
         )
         return movement
+
+    return factory
+
+
+@pytest.fixture
+def order_roles(db):
+    sync_canonical_roles()
+
+
+@pytest.fixture
+def order_users(django_user_model, order_roles):
+    from django.contrib.auth.models import Group
+
+    users = {}
+    for key, role in (
+        ("admin", SYSTEM_ADMIN_ROLE),
+        ("advisor", SALES_ADVISOR_ROLE),
+        ("other_advisor", SALES_ADVISOR_ROLE),
+        ("operator", SALES_OPERATOR_ROLE),
+        ("other_operator", SALES_OPERATOR_ROLE),
+        ("warehouse_operator", WAREHOUSE_OPERATOR_ROLE),
+        ("warehouse_manager", WAREHOUSE_MANAGER_ROLE),
+        ("quality", QUALITY_ROLE),
+        ("auditor", AUDITOR_ROLE),
+    ):
+        user = django_user_model.objects.create_user(
+            username=f"order-{key}",
+            email=f"{key}@example.invalid",
+            password="TestPass!2468",
+        )
+        user.groups.add(Group.objects.get(name=role))
+        users[key] = user
+    return users
+
+
+@pytest.fixture
+def order_customer():
+    customer = Customer.objects.create(
+        code="CUST-TEST-01",
+        document_type=Customer.DocumentType.OTHER,
+        document_number="TEST-00001",
+        legal_name="Cliente de Prueba Uno",
+        customer_type=Customer.CustomerType.PRIVATE,
+    )
+    address = CustomerAddress.objects.create(
+        customer=customer,
+        label="Sede de prueba",
+        address_type=CustomerAddress.AddressType.DELIVERY,
+        address_line_1="Avenida de Prueba 100",
+        district="Distrito de Prueba",
+        province="Provincia de Prueba",
+        department="Departamento de Prueba",
+        contact_name="Contacto de Prueba",
+        contact_phone="000-000-000",
+        is_primary_delivery=True,
+    )
+    contact = CustomerContact.objects.create(
+        customer=customer,
+        first_name="Nombre",
+        last_name="Prueba",
+        email="contacto@example.invalid",
+        is_primary=True,
+    )
+    return customer, address, contact
+
+
+@pytest.fixture
+def order_request_factory(order_users, order_customer, inventory_product):
+    from django.utils import timezone
+
+    from apps.orders.services import create_commercial_request
+
+    def factory(*, actor=None, advisor=None, product=None, quantity=Decimal("5")):
+        customer, address, contact = order_customer
+        return create_commercial_request(
+            actor=actor or order_users["advisor"],
+            cleaned_data={
+                "customer": customer,
+                "delivery_address": address,
+                "customer_contact": contact,
+                "sales_advisor": advisor or order_users["advisor"],
+                "priority": "NORMAL",
+                "requested_delivery_date": timezone.localdate() + timedelta(days=5),
+                "internal_notes": "Nota de prueba",
+                "delivery_instructions": "Entrega de prueba",
+            },
+            line_data=[
+                {
+                    "product": product or inventory_product,
+                    "requested_quantity": quantity,
+                    "notes": "Línea de prueba",
+                }
+            ],
+        )
 
     return factory

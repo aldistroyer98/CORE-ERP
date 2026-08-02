@@ -63,7 +63,13 @@ jobs:
       - name: Sincronizar roles canónicos
         run: python manage.py sync_roles
 
+      - name: Verificar idempotencia de roles
+        run: python manage.py sync_roles
+
       - name: Crear datos de referencia
+        run: python manage.py seed_reference_data
+
+      - name: Verificar idempotencia de datos de referencia
         run: python manage.py seed_reference_data
 
       - name: Verificar integridad inicial de inventario
@@ -71,6 +77,9 @@ jobs:
 
       - name: Escanear lotes vencidos sin modificar datos
         run: python manage.py process_expired_batches
+
+      - name: Verificar integridad de solicitudes comerciales
+        run: python manage.py verify_commercial_requests
 
       - name: Ejecutar Ruff
         run: ruff check .
@@ -80,3 +89,6 @@ jobs:
 
       - name: Ejecutar pruebas
         run: pytest
+
+      - name: Ejecutar pruebas de concurrencia comercial
+        run: pytest tests/test_orders_concurrency.py --no-cov
