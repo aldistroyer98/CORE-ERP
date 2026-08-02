@@ -63,6 +63,9 @@ jobs:
       - name: Sincronizar roles canónicos
         run: python manage.py sync_roles
 
+      - name: Crear datos de referencia
+        run: python manage.py seed_reference_data
+
       - name: Ejecutar Ruff
         run: ruff check .
 

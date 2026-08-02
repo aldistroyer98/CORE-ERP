@@ -19,5 +19,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 docker compose exec web python manage.py sync_roles
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+docker compose exec web python manage.py seed_reference_data
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 Write-Host "CORE ERP está disponible en http://localhost:8000"
 Write-Host "Health check: http://localhost:8000/health/"

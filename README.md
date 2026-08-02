@@ -4,13 +4,12 @@ Sistema web especializado en inventario, almacenes, solicitudes comerciales,
 reservas, preparación y despacho para una empresa distribuidora de equipos
 médicos, reactivos, repuestos y consumibles.
 
-Esta ejecución proporciona exclusivamente la base técnica: Django 5.2,
-PostgreSQL 16, Docker Compose, un usuario personalizado inicial, pruebas,
-calidad de código, health check e interfaz de bienvenida. Todavía no implementa
-inventario, almacenes funcionales, productos, clientes, pedidos ni procesos
-financieros.
+CORE ERP dispone de una base técnica con Django 5.2 y PostgreSQL 16,
+autenticación, roles, auditoría de seguridad y los datos maestros de productos,
+clientes y almacenes. Todavía no implementa inventario, lotes, series,
+solicitudes, reservas, picking, despacho ni procesos financieros.
 
-## Alcance funcional futuro
+## Alcance funcional
 
 - Usuarios, roles y permisos
 - Productos, categorías, marcas y unidades de medida
@@ -72,7 +71,9 @@ Los scripts:
 2. construyen las imágenes;
 3. inician PostgreSQL y Django;
 4. aplican las migraciones;
-5. muestran las URL disponibles.
+5. sincronizan los roles canónicos;
+6. crean los datos de referencia idempotentes;
+7. muestran las URL disponibles.
 
 Antes de usar otro entorno, sustituye todos los valores ficticios de `.env`.
 El archivo `.env` es local y está excluido por Git.
@@ -221,6 +222,10 @@ o faltan hosts y orígenes confiables. No reutilices los valores del ejemplo.
 apps/
   common/              Página inicial y health check
   users/               Modelo de usuario personalizado
+  audit/               Auditoría de seguridad y datos maestros
+  catalog/             Categorías, marcas, unidades y productos
+  customers/           Clientes, contactos y direcciones
+  warehouses/          Almacenes y ubicaciones
 config/
   settings/            Configuración base y por ambiente
 requirements/          Dependencias de ejecución y desarrollo
@@ -282,9 +287,7 @@ cambios sin commit para revisión humana.
 ## Funcionalidades fuera de esta versión
 
 - Inventario y movimientos de stock
-- Productos, lotes y números de serie
-- Clientes y direcciones
-- Almacenes y ubicaciones funcionales
+- Stock, movimientos, lotes y números de serie
 - Solicitudes, reservas, picking y despacho
 - Contabilidad, finanzas y facturación electrónica
 - Integración con SUNAT
@@ -303,8 +306,9 @@ Después de cada migración, sincroniza el catálogo de roles:
 docker compose exec web python manage.py sync_roles
 ```
 
-El comando es idempotente: crea roles faltantes, conserva grupos existentes y
-solo añade los permisos implementados en esta ejecución. Los roles son:
+El comando es idempotente: crea roles faltantes, sincroniza únicamente los
+permisos administrados por CORE ERP y conserva grupos y permisos externos. Los
+roles son:
 
 - Administrador del sistema
 - Asesor comercial
@@ -314,9 +318,10 @@ solo añade los permisos implementados en esta ejecución. Los roles son:
 - Calidad
 - Auditor
 
-`Administrador del sistema` recibe `manage_users` y `assign_roles`. `Auditor`
-recibe únicamente `view_security_audit`. Los permisos de productos, almacenes,
-inventario y pedidos se crearán cuando existan esos módulos.
+`Administrador del sistema` recibe `manage_users`, `assign_roles` y la gestión
+completa de datos maestros. `Auditor` recibe consulta de auditoría de seguridad,
+auditoría de datos maestros y de todos los maestros, sin permisos de mutación.
+Los permisos de inventario y pedidos se crearán cuando existan esos módulos.
 
 ### Preparar el primer administrador empresarial
 
@@ -353,10 +358,68 @@ se registran sin contraseñas, hashes, cookies, tokens ni secretos. La auditorí
 es de solo lectura. El rate limiting de intentos de login queda pendiente y debe
 resolverse antes de exponer el sistema directamente a Internet.
 
-Todavía no existen restricciones por almacén. Tampoco se han implementado
-productos, inventario, solicitudes, reservas ni operaciones financieras.
+Todavía no existen restricciones de visibilidad por almacén. Tampoco se han
+implementado inventario, solicitudes, reservas ni operaciones financieras.
 
 Si un usuario con contraseña temporal queda en un bucle, verifica que
 `MustChangePasswordMiddleware` esté activo y accede directamente a
 `/accounts/password/change/`. Si faltan roles o permisos, aplica migraciones y
 ejecuta nuevamente `sync_roles`.
+
+## Datos maestros — Ejecución 03
+
+La Ejecución 03 incorpora tres módulos independientes:
+
+- `catalog`: categorías jerárquicas, marcas, unidades de medida y productos;
+- `customers`: clientes, contactos y múltiples direcciones;
+- `warehouses`: almacenes y ubicaciones físicas internas.
+
+Todos los registros se conservan y se activan o desactivan; la interfaz
+operativa no ofrece borrado. Los códigos son únicos sin distinguir mayúsculas y
+se normalizan en mayúsculas. Los cambios principales quedan registrados en una
+auditoría inmutable y sanitizada.
+
+### Datos de referencia
+
+Después de las migraciones y de `sync_roles`, ejecuta:
+
+```powershell
+docker compose exec web python manage.py seed_reference_data
+```
+
+El comando es idempotente y crea solamente seis unidades y siete categorías
+genéricas. No crea clientes, personas, productos ficticios, marcas comerciales
+ni almacenes específicos. Conserva las modificaciones válidas existentes.
+
+### Operación
+
+- Productos y catálogos: `/catalog/products/`, `/catalog/categories/`,
+  `/catalog/brands/` y `/catalog/units/`.
+- Clientes: `/customers/`; desde el detalle se agregan contactos y direcciones.
+- Almacenes: `/warehouses/`; desde el detalle se agregan ubicaciones internas.
+- Auditoría: `/audit/master-data/`.
+
+Para registrar un producto primero debe existir una categoría activa y una
+unidad de inventario activa. El producto puede controlar trazabilidad futura
+por lote o serie, pero esta ejecución no crea lotes, series ni existencias.
+
+Para registrar un cliente se requiere un documento válido. Cada cliente puede
+tener varios contactos y direcciones, pero solo un contacto principal activo y
+una dirección principal de entrega activa. La dirección seleccionada se copiará
+históricamente al pedido en la Ejecución 06; esa copia aún no existe.
+
+Un almacén representa un espacio operativo y una ubicación identifica una
+posición física dentro de él. Las clasificaciones `QUARANTINE`, `OBSERVED` y
+`EXPIRED` no sustituyen el estado de calidad de un lote. La ubicación física y
+el estado de calidad son conceptos independientes; los estados de lote se
+implementarán en la Ejecución 05.
+
+Los permisos se sincronizan por rol con `sync_roles`. Administradores gestionan
+todos los datos maestros; asesores y operadores de almacén consultan según su
+función; operadores comerciales administran clientes; jefes de almacén
+administran catálogo y almacenes; Calidad consulta; Auditor solo consulta y
+accede a la auditoría.
+
+No existen todavía stock físico, disponible, reservado o bloqueado; tampoco
+movimientos, lotes, series, costos, precios, pedidos ni restricciones de acceso
+por almacén.

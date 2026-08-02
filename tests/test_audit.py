@@ -66,7 +66,8 @@ def test_audit_has_no_mutation_routes():
     urlpatterns = __import__("apps.audit.urls", fromlist=["urlpatterns"]).urlpatterns
     route_names = {pattern.name for pattern in urlpatterns}
 
-    assert route_names == {"list", "detail"}
+    assert route_names == {"list", "detail", "master-data-list"}
+    assert not {name for name in route_names if "create" in name or "delete" in name}
 
 
 def test_database_audit_failure_does_not_poison_parent_transaction(django_user_model):

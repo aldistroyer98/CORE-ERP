@@ -4,15 +4,10 @@ from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
 
+from apps.common.forms import BootstrapFormMixin
+
 from .constants import CANONICAL_ROLES
 from .models import User
-
-
-class BootstrapFormMixin:
-    def apply_bootstrap(self) -> None:
-        for field in self.fields.values():
-            css_class = "form-select" if isinstance(field.widget, forms.Select) else "form-control"
-            field.widget.attrs["class"] = css_class
 
 
 class CoreAuthenticationForm(BootstrapFormMixin, AuthenticationForm):

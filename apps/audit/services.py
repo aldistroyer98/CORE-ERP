@@ -88,3 +88,35 @@ def record_security_event(
     except Exception:  # audit must not invalidate authentication or user operations
         logger.warning("No se pudo registrar un evento de auditoría de seguridad.")
         return None
+
+
+def record_master_data_event(
+    action: str,
+    *,
+    actor=None,
+    instance,
+    changes: Mapping[str, Any] | None = None,
+    metadata: Mapping[str, Any] | None = None,
+    request: HttpRequest | None = None,
+):
+    """Persist an immutable, sanitized master-data event using an isolated savepoint."""
+    from .models import MasterDataAuditEvent
+
+    user_model = get_user_model()
+    safe_actor = actor if isinstance(actor, user_model) and actor.pk else None
+    event_metadata = dict(metadata or {})
+    event_metadata.update(request_context(request))
+    try:
+        with transaction.atomic():
+            return MasterDataAuditEvent.objects.create(
+                action=action,
+                actor=safe_actor,
+                entity_type=instance._meta.label,
+                object_id=str(instance.pk),
+                object_repr=str(instance)[:255],
+                changes=sanitize_metadata(changes),
+                metadata=sanitize_metadata(event_metadata),
+            )
+    except Exception:
+        logger.warning("No se pudo registrar un evento de auditoría de datos maestros.")
+        return None

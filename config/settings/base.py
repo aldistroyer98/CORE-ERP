@@ -50,6 +50,9 @@ INSTALLED_APPS = [
     "apps.common.apps.CommonConfig",
     "apps.users.apps.UsersConfig",
     "apps.audit.apps.AuditConfig",
+    "apps.catalog.apps.CatalogConfig",
+    "apps.customers.apps.CustomersConfig",
+    "apps.warehouses.apps.WarehousesConfig",
 ]
 
 MIDDLEWARE = [

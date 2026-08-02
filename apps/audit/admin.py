@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import SecurityAuditEvent
+from .models import MasterDataAuditEvent, SecurityAuditEvent
 
 
 @admin.register(SecurityAuditEvent)
@@ -15,6 +15,32 @@ class SecurityAuditEventAdmin(admin.ModelAdmin):
         "target_user",
         "ip_address",
         "user_agent",
+        "metadata",
+    )
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
+
+
+@admin.register(MasterDataAuditEvent)
+class MasterDataAuditEventAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "action", "entity_type", "object_repr", "actor")
+    list_filter = ("action", "entity_type", "created_at")
+    search_fields = ("object_repr", "object_id", "actor__username")
+    readonly_fields = (
+        "created_at",
+        "actor",
+        "action",
+        "entity_type",
+        "object_id",
+        "object_repr",
+        "changes",
         "metadata",
     )
 

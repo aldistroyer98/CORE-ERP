@@ -34,9 +34,14 @@ def test_sync_roles_is_idempotent_and_preserves_unknown_groups():
         .permissions.filter(content_type__app_label="users", codename="manage_users")
         .exists()
     )
-    assert set(
+    auditor_codenames = set(
         Group.objects.get(name=AUDITOR_ROLE).permissions.values_list("codename", flat=True)
-    ) == {"view_security_audit"}
+    )
+    assert "view_security_audit" in auditor_codenames
+    assert "view_master_data_audit" in auditor_codenames
+    assert not {"manage_users", "assign_roles", "add_product", "change_product"}.intersection(
+        auditor_codenames
+    )
     for role in (SALES_ADVISOR_ROLE, WAREHOUSE_OPERATOR_ROLE):
         assert (
             not Group.objects.get(name=role)

@@ -16,7 +16,65 @@ CANONICAL_ROLES = (
     AUDITOR_ROLE,
 )
 
-ROLE_PERMISSION_CODENAMES = {
-    SYSTEM_ADMIN_ROLE: ("manage_users", "assign_roles"),
-    AUDITOR_ROLE: ("view_security_audit",),
+CATALOG_VIEW_PERMISSIONS = (
+    "catalog.view_productcategory",
+    "catalog.view_brand",
+    "catalog.view_unitofmeasure",
+    "catalog.view_product",
+)
+CATALOG_MANAGE_PERMISSIONS = CATALOG_VIEW_PERMISSIONS + (
+    "catalog.add_productcategory",
+    "catalog.change_productcategory",
+    "catalog.add_brand",
+    "catalog.change_brand",
+    "catalog.add_unitofmeasure",
+    "catalog.change_unitofmeasure",
+    "catalog.add_product",
+    "catalog.change_product",
+)
+CUSTOMER_VIEW_PERMISSIONS = (
+    "customers.view_customer",
+    "customers.view_customercontact",
+    "customers.view_customeraddress",
+)
+CUSTOMER_MANAGE_PERMISSIONS = CUSTOMER_VIEW_PERMISSIONS + (
+    "customers.add_customer",
+    "customers.change_customer",
+    "customers.add_customercontact",
+    "customers.change_customercontact",
+    "customers.add_customeraddress",
+    "customers.change_customeraddress",
+)
+WAREHOUSE_VIEW_PERMISSIONS = (
+    "warehouses.view_warehouse",
+    "warehouses.view_warehouselocation",
+)
+WAREHOUSE_MANAGE_PERMISSIONS = WAREHOUSE_VIEW_PERMISSIONS + (
+    "warehouses.add_warehouse",
+    "warehouses.change_warehouse",
+    "warehouses.add_warehouselocation",
+    "warehouses.change_warehouselocation",
+)
+
+ROLE_PERMISSIONS = {
+    SYSTEM_ADMIN_ROLE: (
+        "users.manage_users",
+        "users.assign_roles",
+        *CATALOG_MANAGE_PERMISSIONS,
+        *CUSTOMER_MANAGE_PERMISSIONS,
+        *WAREHOUSE_MANAGE_PERMISSIONS,
+        "audit.view_master_data_audit",
+    ),
+    SALES_ADVISOR_ROLE: (*CATALOG_VIEW_PERMISSIONS, *CUSTOMER_VIEW_PERMISSIONS),
+    SALES_OPERATOR_ROLE: (*CATALOG_VIEW_PERMISSIONS, *CUSTOMER_MANAGE_PERMISSIONS),
+    WAREHOUSE_OPERATOR_ROLE: (*CATALOG_VIEW_PERMISSIONS, *WAREHOUSE_VIEW_PERMISSIONS),
+    WAREHOUSE_MANAGER_ROLE: (*CATALOG_MANAGE_PERMISSIONS, *WAREHOUSE_MANAGE_PERMISSIONS),
+    QUALITY_ROLE: (*CATALOG_VIEW_PERMISSIONS, *WAREHOUSE_VIEW_PERMISSIONS),
+    AUDITOR_ROLE: (
+        "users.view_security_audit",
+        "audit.view_master_data_audit",
+        *CATALOG_VIEW_PERMISSIONS,
+        *CUSTOMER_VIEW_PERMISSIONS,
+        *WAREHOUSE_VIEW_PERMISSIONS,
+    ),
 }

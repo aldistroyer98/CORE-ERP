@@ -1,22 +1,22 @@
 from django.contrib import messages
-from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import (
     LoginView,
     LogoutView,
     PasswordChangeDoneView,
     PasswordChangeView,
-    redirect_to_login,
 )
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q
 from django.http import HttpResponse
-from django.shortcuts import get_object_or_404, redirect, resolve_url
+from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
 from django.views import View
 from django.views.generic import FormView, ListView
 
 from apps.audit.models import SecurityAuditEvent
 from apps.audit.services import record_security_event
+from apps.common.mixins import BusinessPermissionRequiredMixin
 
 from .constants import CANONICAL_ROLES
 from .forms import (
@@ -29,19 +29,6 @@ from .forms import (
 )
 from .models import User
 from .services import assign_roles, create_user, set_user_active, update_user
-
-
-class BusinessPermissionRequiredMixin(LoginRequiredMixin, PermissionRequiredMixin):
-    raise_exception = True
-
-    def handle_no_permission(self) -> HttpResponse:
-        if not self.request.user.is_authenticated:
-            return redirect_to_login(
-                self.request.get_full_path(),
-                resolve_url("users:login"),
-                self.redirect_field_name,
-            )
-        raise PermissionDenied
 
 
 class CoreLoginView(LoginView):

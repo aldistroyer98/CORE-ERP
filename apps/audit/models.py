@@ -1,7 +1,16 @@
 import json
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
+
+
+class ImmutableAuditQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise ValidationError("Los eventos de auditoría son inmutables.")
+
+    def delete(self):
+        raise ValidationError("Los eventos de auditoría son inmutables.")
 
 
 class SecurityAuditEvent(models.Model):
@@ -45,6 +54,60 @@ class SecurityAuditEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_event_type_display()} · {self.created_at:%Y-%m-%d %H:%M:%S}"
+
+    @property
+    def metadata_display(self) -> str:
+        return json.dumps(self.metadata, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+class MasterDataAuditEvent(models.Model):
+    class Action(models.TextChoices):
+        CREATED = "CREATED", "Creado"
+        UPDATED = "UPDATED", "Actualizado"
+        ACTIVATED = "ACTIVATED", "Activado"
+        DEACTIVATED = "DEACTIVATED", "Desactivado"
+        PRIMARY_CONTACT_CHANGED = "PRIMARY_CONTACT_CHANGED", "Contacto principal modificado"
+        PRIMARY_ADDRESS_CHANGED = "PRIMARY_ADDRESS_CHANGED", "Dirección principal modificada"
+
+    created_at = models.DateTimeField("fecha", auto_now_add=True, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="actor",
+        related_name="master_data_events_performed",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    action = models.CharField("acción", max_length=32, choices=Action.choices, db_index=True)
+    entity_type = models.CharField("entidad", max_length=100, db_index=True)
+    object_id = models.CharField("identificador", max_length=64)
+    object_repr = models.CharField("representación", max_length=255)
+    changes = models.JSONField("cambios", default=dict, blank=True)
+    metadata = models.JSONField("metadatos", default=dict, blank=True)
+    objects = ImmutableAuditQuerySet.as_manager()
+
+    class Meta:
+        ordering = ("-created_at", "-pk")
+        verbose_name = "evento de auditoría de datos maestros"
+        verbose_name_plural = "eventos de auditoría de datos maestros"
+        permissions = [
+            ("view_master_data_audit", "Puede consultar la auditoría de datos maestros"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_action_display()} · {self.entity_type} · {self.object_repr}"
+
+    def save(self, *args, **kwargs) -> None:
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("Los eventos de auditoría son inmutables.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Los eventos de auditoría son inmutables.")
+
+    @property
+    def changes_display(self) -> str:
+        return json.dumps(self.changes, ensure_ascii=False, indent=2, sort_keys=True)
 
     @property
     def metadata_display(self) -> str:

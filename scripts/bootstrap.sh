@@ -12,6 +12,7 @@ docker compose build
 docker compose up -d
 docker compose exec web python manage.py migrate
 docker compose exec web python manage.py sync_roles
+docker compose exec web python manage.py seed_reference_data
 
 echo "CORE ERP está disponible en http://localhost:8000"
 echo "Health check: http://localhost:8000/health/"

@@ -83,3 +83,17 @@ Ingresos, reservas, transferencias, ajustes y despachos requerirán conexión.
 ### Motivo
 
 Evitar que dos dispositivos sin conexión utilicen simultáneamente el mismo stock.
+
+## ADR-008 — Datos maestros separados del inventario
+
+Productos, clientes y almacenes se implementan en los módulos `catalog`,
+`customers` y `warehouses`. Ninguno almacena cantidades, saldos, costos o
+reservas. Los cambios se trazan mediante eventos inmutables de datos maestros.
+
+Una ubicación es una posición física dentro de un almacén. Las clasificaciones
+de almacén `QUARANTINE`, `OBSERVED` y `EXPIRED` son operativas y no sustituyen
+el estado de calidad de un lote. Ambos conceptos permanecerán independientes.
+
+Las direcciones de cliente son datos maestros. La copia histórica de la
+dirección utilizada por un pedido se implementará junto con ese dominio en la
+Ejecución 06.

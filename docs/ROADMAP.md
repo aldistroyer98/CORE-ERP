@@ -52,6 +52,9 @@ Un usuario puede iniciar sesión y acceder únicamente a las secciones permitida
 
 ## Fase 2 — Catálogos
 
+**Estado:** implementada como Ejecución 03 para datos maestros. El motor de
+inventario continúa pendiente.
+
 ### Funcionalidades
 
 - Productos

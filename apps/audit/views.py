@@ -4,10 +4,10 @@ from django.db.models import Q
 from django.utils import timezone
 from django.views.generic import DetailView, ListView
 
-from apps.users.views import BusinessPermissionRequiredMixin
+from apps.common.mixins import BusinessPermissionRequiredMixin
 
-from .forms import AuditFilterForm
-from .models import SecurityAuditEvent
+from .forms import AuditFilterForm, MasterDataAuditFilterForm
+from .models import MasterDataAuditEvent, SecurityAuditEvent
 
 
 class SecurityAuditListView(BusinessPermissionRequiredMixin, ListView):
@@ -59,3 +59,47 @@ class SecurityAuditDetailView(BusinessPermissionRequiredMixin, DetailView):
     model = SecurityAuditEvent
     template_name = "audit/event_detail.html"
     context_object_name = "event"
+
+
+class MasterDataAuditListView(BusinessPermissionRequiredMixin, ListView):
+    permission_required = "audit.view_master_data_audit"
+    model = MasterDataAuditEvent
+    template_name = "audit/master_data_event_list.html"
+    context_object_name = "events"
+    paginate_by = 25
+
+    def get_queryset(self):
+        queryset = MasterDataAuditEvent.objects.select_related("actor")
+        self.filter_form = MasterDataAuditFilterForm(self.request.GET)
+        if not self.filter_form.is_valid():
+            return queryset.none()
+        filters = self.filter_form.cleaned_data
+        if filters["action"]:
+            queryset = queryset.filter(action=filters["action"])
+        if filters["entity"]:
+            queryset = queryset.filter(entity_type__icontains=filters["entity"])
+        if filters["actor"]:
+            queryset = queryset.filter(
+                Q(actor__username__icontains=filters["actor"])
+                | Q(actor__first_name__icontains=filters["actor"])
+                | Q(actor__last_name__icontains=filters["actor"])
+            )
+        if filters["date_from"]:
+            queryset = queryset.filter(
+                created_at__gte=timezone.make_aware(
+                    datetime.combine(filters["date_from"], time.min)
+                )
+            )
+        if filters["date_to"]:
+            queryset = queryset.filter(
+                created_at__lte=timezone.make_aware(datetime.combine(filters["date_to"], time.max))
+            )
+        return queryset
+
+    def get_context_data(self, **kwargs) -> dict:
+        context = super().get_context_data(**kwargs)
+        pagination_params = self.request.GET.copy()
+        pagination_params.pop("page", None)
+        context["filter_form"] = self.filter_form
+        context["pagination_query"] = pagination_params.urlencode()
+        return context

@@ -1,0 +1,119 @@
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models.functions import Lower
+
+from apps.common.models import ActivatableModel, ActorTrackedModel, TimeStampedModel
+from apps.common.normalization import normalize_code, normalize_spaces
+
+
+class Warehouse(ActivatableModel, ActorTrackedModel, TimeStampedModel):
+    class WarehouseKind(models.TextChoices):
+        GENERAL = "GENERAL", "General"
+        REAGENTS = "REAGENTS", "Reactivos"
+        MEDICAL_EQUIPMENT = "MEDICAL_EQUIPMENT", "Equipos médicos"
+        SPARE_PARTS = "SPARE_PARTS", "Repuestos"
+        COLD_CHAIN = "COLD_CHAIN", "Cadena de frío"
+        QUARANTINE = "QUARANTINE", "Cuarentena"
+        OBSERVED = "OBSERVED", "Observados"
+        EXPIRED = "EXPIRED", "Vencidos"
+        RETURNS = "RETURNS", "Devoluciones"
+        IN_TRANSIT = "IN_TRANSIT", "En tránsito"
+        OTHER = "OTHER", "Otro"
+
+    code = models.CharField("código", max_length=50)
+    name = models.CharField("nombre", max_length=150, db_index=True)
+    warehouse_kind = models.CharField(
+        "clasificación operativa",
+        max_length=30,
+        choices=WarehouseKind.choices,
+        db_index=True,
+    )
+    description = models.TextField("descripción", blank=True)
+    address = models.CharField("dirección", max_length=255, blank=True)
+    responsible_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="responsable",
+        related_name="warehouses_responsible_for",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+
+    class Meta:
+        ordering = ("code",)
+        verbose_name = "almacén"
+        verbose_name_plural = "almacenes"
+        constraints = [
+            models.UniqueConstraint(Lower("code"), name="warehouses_warehouse_code_ci_uniq")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.code} · {self.name}"
+
+    def clean(self) -> None:
+        self.code = normalize_code(self.code)
+        self.name = normalize_spaces(self.name)
+        self.address = normalize_spaces(self.address)
+        super().clean()
+        if self.responsible_user_id and not self.responsible_user.is_active:
+            raise ValidationError(
+                {"responsible_user": "El responsable debe ser un usuario activo."}
+            )
+
+    def save(self, *args, **kwargs) -> None:
+        self.code = normalize_code(self.code)
+        self.name = normalize_spaces(self.name)
+        self.address = normalize_spaces(self.address)
+        super().save(*args, **kwargs)
+
+
+class WarehouseLocation(ActivatableModel, ActorTrackedModel, TimeStampedModel):
+    warehouse = models.ForeignKey(
+        Warehouse,
+        verbose_name="almacén",
+        related_name="locations",
+        on_delete=models.PROTECT,
+    )
+    code = models.CharField("código", max_length=50)
+    name = models.CharField("nombre", max_length=150, blank=True, db_index=True)
+    aisle = models.CharField("pasillo", max_length=50, blank=True)
+    rack = models.CharField("rack", max_length=50, blank=True)
+    shelf = models.CharField("estante", max_length=50, blank=True)
+    bin = models.CharField("posición", max_length=50, blank=True)
+    description = models.TextField("descripción", blank=True)
+
+    class Meta:
+        ordering = ("warehouse", "code")
+        verbose_name = "ubicación de almacén"
+        verbose_name_plural = "ubicaciones de almacén"
+        constraints = [
+            models.UniqueConstraint(
+                models.F("warehouse"),
+                Lower("code"),
+                name="warehouses_location_code_ci_uniq",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.warehouse.code} · {self.code}"
+
+    def clean(self) -> None:
+        self.code = normalize_code(self.code)
+        self.name = normalize_spaces(self.name)
+        self.aisle = normalize_spaces(self.aisle)
+        self.rack = normalize_spaces(self.rack)
+        self.shelf = normalize_spaces(self.shelf)
+        self.bin = normalize_spaces(self.bin)
+        super().clean()
+        if self.is_active and self.warehouse_id and not self.warehouse.is_active:
+            raise ValidationError({"is_active": "Una ubicación activa requiere un almacén activo."})
+
+    def save(self, *args, **kwargs) -> None:
+        self.code = normalize_code(self.code)
+        self.name = normalize_spaces(self.name)
+        self.aisle = normalize_spaces(self.aisle)
+        self.rack = normalize_spaces(self.rack)
+        self.shelf = normalize_spaces(self.shelf)
+        self.bin = normalize_spaces(self.bin)
+        super().save(*args, **kwargs)
