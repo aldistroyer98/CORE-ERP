@@ -5,7 +5,18 @@ from django.db.utils import OperationalError
 from django.urls import reverse
 
 
-def test_home_page_returns_success(client):
+def test_home_page_redirects_anonymous_user_to_application_login(client):
+    response = client.get(reverse("common:home"))
+
+    assert response.status_code == 302
+    assert response.url == f"{reverse('users:login')}?next=/"
+
+
+@pytest.mark.django_db
+def test_home_page_returns_success_for_authenticated_user(client, django_user_model):
+    user = django_user_model.objects.create_user(username="viewer", password="StrongPass!2468")
+    client.force_login(user)
+
     response = client.get(reverse("common:home"))
 
     assert response.status_code == 200

@@ -1,0 +1,90 @@
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.http import HttpRequest
+
+from .models import SecurityAuditEvent
+
+logger = logging.getLogger(__name__)
+
+SENSITIVE_FRAGMENTS = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "cookie",
+    "authorization",
+    "credential",
+    "session",
+)
+MAX_METADATA_KEYS = 20
+MAX_METADATA_VALUE_LENGTH = 300
+
+
+def _sanitize_value(value: Any, *, depth: int) -> Any:
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value[:MAX_METADATA_VALUE_LENGTH]
+    if depth >= 2:
+        return f"<{type(value).__name__}>"
+    if isinstance(value, Mapping):
+        return _sanitize_mapping(value, depth=depth + 1)
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_value(item, depth=depth + 1) for item in value[:20]]
+    return f"<{type(value).__name__}>"
+
+
+def _sanitize_mapping(metadata: Mapping[str, Any], *, depth: int) -> dict[str, Any]:
+    sanitized: dict[str, Any] = {}
+    for raw_key, value in list(metadata.items())[:MAX_METADATA_KEYS]:
+        key = str(raw_key)[:80]
+        if any(fragment in key.lower() for fragment in SENSITIVE_FRAGMENTS):
+            continue
+        sanitized[key] = _sanitize_value(value, depth=depth)
+    return sanitized
+
+
+def sanitize_metadata(metadata: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Keep a small primitive allow-set while dropping credential-like keys."""
+    if not metadata:
+        return {}
+    return _sanitize_mapping(metadata, depth=0)
+
+
+def request_context(request: HttpRequest | None) -> dict[str, str | None]:
+    if request is None:
+        return {"ip_address": None, "user_agent": ""}
+    return {
+        "ip_address": request.META.get("REMOTE_ADDR") or None,
+        "user_agent": request.META.get("HTTP_USER_AGENT", "")[:255],
+    }
+
+
+def record_security_event(
+    event_type: str,
+    *,
+    request: HttpRequest | None = None,
+    actor=None,
+    target_user=None,
+    metadata: Mapping[str, Any] | None = None,
+) -> SecurityAuditEvent | None:
+    """Best-effort audit persistence that never breaks the protected operation."""
+    user_model = get_user_model()
+    safe_actor = actor if isinstance(actor, user_model) and actor.pk else None
+    safe_target = target_user if isinstance(target_user, user_model) and target_user.pk else None
+    try:
+        with transaction.atomic():
+            return SecurityAuditEvent.objects.create(
+                event_type=event_type,
+                actor=safe_actor,
+                target_user=safe_target,
+                metadata=sanitize_metadata(metadata),
+                **request_context(request),
+            )
+    except Exception:  # audit must not invalidate authentication or user operations
+        logger.warning("No se pudo registrar un evento de auditoría de seguridad.")
+        return None

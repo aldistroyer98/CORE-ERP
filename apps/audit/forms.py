@@ -1,0 +1,30 @@
+from django import forms
+
+from .models import SecurityAuditEvent
+
+
+class AuditFilterForm(forms.Form):
+    event_type = forms.ChoiceField(
+        label="Tipo de evento",
+        required=False,
+        choices=(("", "Todos"), *SecurityAuditEvent.EventType.choices),
+    )
+    actor = forms.CharField(label="Actor", required=False, max_length=150)
+    target = forms.CharField(label="Usuario objetivo", required=False, max_length=150)
+    date_from = forms.DateField(
+        label="Desde",
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
+    date_to = forms.DateField(
+        label="Hasta",
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs["class"] = (
+                "form-select" if isinstance(field.widget, forms.Select) else "form-control"
+            )

@@ -1,0 +1,3 @@
+{% extends "base.html" %}
+{% block title %}Acceso denegado · CORE ERP{% endblock %}
+{% block content %}<section class="container py-5"><div class="alert alert-danger"><h1 class="h3">Acceso denegado</h1><p>No tienes permiso para realizar esta operación.</p><a class="btn btn-outline-danger" href="{% url 'common:home' %}">Volver al inicio</a></div></section>{% endblock %}

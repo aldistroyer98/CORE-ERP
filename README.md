@@ -289,3 +289,74 @@ cambios sin commit para revisión humana.
 - Contabilidad, finanzas y facturación electrónica
 - Integración con SUNAT
 - Recursos humanos y aplicaciones móviles nativas
+
+## Usuarios, roles y auditoría de seguridad
+
+La Ejecución 02 incorpora autenticación interna con nombre de usuario, perfil,
+cambio de contraseña, gestión empresarial de usuarios, siete roles canónicos y
+auditoría básica de seguridad. La portada exige sesión; `/health/` continúa
+siendo público para los health checks.
+
+Después de cada migración, sincroniza el catálogo de roles:
+
+```powershell
+docker compose exec web python manage.py sync_roles
+```
+
+El comando es idempotente: crea roles faltantes, conserva grupos existentes y
+solo añade los permisos implementados en esta ejecución. Los roles son:
+
+- Administrador del sistema
+- Asesor comercial
+- Operador comercial
+- Operador de almacén
+- Jefe de almacén
+- Calidad
+- Auditor
+
+`Administrador del sistema` recibe `manage_users` y `assign_roles`. `Auditor`
+recibe únicamente `view_security_audit`. Los permisos de productos, almacenes,
+inventario y pedidos se crearán cuando existan esos módulos.
+
+### Preparar el primer administrador empresarial
+
+Primero crea un superusuario técnico y ejecuta `sync_roles`:
+
+```powershell
+docker compose exec web python manage.py createsuperuser
+docker compose exec web python manage.py sync_roles
+```
+
+Ingresa en `/admin/` con ese superusuario, crea o selecciona un usuario interno
+y asígnale el grupo `Administrador del sistema`. El superusuario es una cuenta
+técnica con todos los privilegios; `is_staff` solo habilita Django Admin; un
+usuario común recibe capacidades mediante grupos, y cada grupo reúne permisos.
+La interfaz empresarial nunca concede `is_staff`, `is_superuser` ni permisos
+individuales.
+
+### Rutas disponibles
+
+- Login: `/accounts/login/`
+- Logout por POST: `/accounts/logout/`
+- Cambio de contraseña: `/accounts/password/change/`
+- Perfil: `/profile/`
+- Gestión de usuarios: `/users/`
+- Auditoría de seguridad: `/security/audit/`
+
+Los usuarios creados desde `/users/new/` reciben una contraseña temporal segura
+y deben cambiarla antes de acceder al resto de la aplicación. El cambio conserva
+la sesión. No existe registro público, recuperación de contraseña, OAuth, 2FA ni
+autenticación por API en esta fase.
+
+Los eventos de login, logout, cambio de contraseña y administración de usuarios
+se registran sin contraseñas, hashes, cookies, tokens ni secretos. La auditoría
+es de solo lectura. El rate limiting de intentos de login queda pendiente y debe
+resolverse antes de exponer el sistema directamente a Internet.
+
+Todavía no existen restricciones por almacén. Tampoco se han implementado
+productos, inventario, solicitudes, reservas ni operaciones financieras.
+
+Si un usuario con contraseña temporal queda en un bucle, verifica que
+`MustChangePasswordMiddleware` esté activo y accede directamente a
+`/accounts/password/change/`. Si faltan roles o permisos, aplica migraciones y
+ejecuta nuevamente `sync_roles`.

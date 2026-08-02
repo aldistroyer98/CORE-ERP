@@ -1,9 +1,11 @@
+from django.contrib.auth.decorators import login_required
 from django.db import connection
 from django.db.utils import DatabaseError
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
 
 
+@login_required
 def home(request: HttpRequest) -> HttpResponse:
     """Render the initial project landing page."""
     return render(

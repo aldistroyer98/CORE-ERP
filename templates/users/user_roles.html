@@ -1,0 +1,3 @@
+{% extends "base.html" %}
+{% block title %}Roles de usuario · CORE ERP{% endblock %}
+{% block content %}<section class="container py-4 py-lg-5"><div class="card border-0 shadow-sm"><div class="card-body p-4"><h1 class="h3">Roles de {{ target_user.display_name }}</h1><p class="text-secondary">Solo se muestran roles canónicos de CORE ERP.</p><form method="post">{% csrf_token %}{% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}<div class="mb-4">{{ form.roles }}</div><button class="btn btn-primary" type="submit">Guardar roles</button> <a class="btn btn-outline-secondary" href="{% url 'users:list' %}">Cancelar</a></form></div></div></section>{% endblock %}

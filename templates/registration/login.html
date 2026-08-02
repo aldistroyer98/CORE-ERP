@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Iniciar sesión · CORE ERP{% endblock %}
+{% block content %}
+  <section class="container py-5"><div class="row justify-content-center"><div class="col-md-7 col-lg-5"><div class="card border-0 shadow-sm"><div class="card-body p-4 p-lg-5"><h1 class="h3 mb-2">Iniciar sesión</h1><p class="text-secondary">Usa tus credenciales internas de CORE ERP.</p><form method="post" novalidate>{% csrf_token %}{% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}{% for field in form %}<div class="mb-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>{% endfor %}{% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}<button class="btn btn-primary w-100" type="submit">Ingresar</button></form></div></div></div></div></section>
+{% endblock %}

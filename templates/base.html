@@ -4,55 +4,36 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Base técnica de CORE ERP">
+    <meta name="description" content="CORE ERP">
     <title>{% block title %}CORE ERP{% endblock %}</title>
-    <link
-      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
-      rel="stylesheet"
-      integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
-      crossorigin="anonymous"
-    >
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
     <link rel="stylesheet" href="{% static 'css/app.css' %}">
   </head>
   <body class="d-flex flex-column min-vh-100">
     <nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
       <div class="container">
         <a class="navbar-brand fw-semibold" href="{% url 'common:home' %}">CORE ERP</a>
-        <button
-          class="navbar-toggler"
-          type="button"
-          data-bs-toggle="collapse"
-          data-bs-target="#mainNavigation"
-          aria-controls="mainNavigation"
-          aria-expanded="false"
-          aria-label="Mostrar navegación"
-        >
-          <span class="navbar-toggler-icon"></span>
-        </button>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavigation" aria-controls="mainNavigation" aria-expanded="false" aria-label="Mostrar navegación"><span class="navbar-toggler-icon"></span></button>
         <div class="collapse navbar-collapse" id="mainNavigation">
-          <div class="navbar-nav ms-auto">
-            <a class="nav-link" href="{% url 'admin:index' %}">Administración</a>
-            <a class="nav-link" href="{% url 'admin:login' %}">Iniciar sesión</a>
+          <div class="navbar-nav ms-auto align-items-lg-center">
+            {% if user.is_authenticated %}
+              {% if perms.users.manage_users %}<a class="nav-link" href="{% url 'users:list' %}">Gestión de usuarios</a>{% endif %}
+              {% if perms.users.view_security_audit %}<a class="nav-link" href="{% url 'audit:list' %}">Auditoría</a>{% endif %}
+              {% if user.is_staff %}<a class="nav-link" href="{% url 'admin:index' %}">Administración</a>{% endif %}
+              <a class="nav-link" href="{% url 'users:profile' %}">{{ user.display_name }}</a>
+              <form method="post" action="{% url 'users:logout' %}" class="ms-lg-2">{% csrf_token %}<button class="btn btn-sm btn-outline-light" type="submit">Cerrar sesión</button></form>
+            {% else %}
+              <a class="nav-link" href="{% url 'users:login' %}">Iniciar sesión</a>
+            {% endif %}
           </div>
         </div>
       </div>
     </nav>
-
     <main class="flex-grow-1">
+      {% if messages %}<div class="container pt-3">{% for message in messages %}<div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show" role="alert">{{ message }}<button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button></div>{% endfor %}</div>{% endif %}
       {% block content %}{% endblock %}
     </main>
-
-    <footer class="border-top bg-white py-3">
-      <div class="container text-secondary small">
-        CORE ERP · Base técnica inicial
-      </div>
-    </footer>
-
-    <script
-      src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
-      integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
-      crossorigin="anonymous"
-    ></script>
+    <footer class="border-top bg-white py-3"><div class="container text-secondary small">CORE ERP · Plataforma operativa</div></footer>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js" integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz" crossorigin="anonymous"></script>
   </body>
 </html>
-

@@ -60,6 +60,9 @@ jobs:
       - name: Aplicar migraciones
         run: python manage.py migrate --noinput
 
+      - name: Sincronizar roles canónicos
+        run: python manage.py sync_roles
+
       - name: Ejecutar Ruff
         run: ruff check .
 
@@ -68,4 +71,3 @@ jobs:
 
       - name: Ejecutar pruebas
         run: pytest
-
